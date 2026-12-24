@@ -51,9 +51,14 @@ under `data/`. YouTube playback needs FFmpeg and libopus.
 ## Change workflow
 
 1. Branch from `main` with a descriptive name such as `fix/gamble-cooldown`. Keep each PR focused.
-2. Add or update tests for changed behavior. Run focused tests, then both checks above.
-   Review the diff for regressions, secrets and unrelated edits.
-3. Fill out the [PR template](.github/pull_request_template.md). Link any issue, flag
-   breaking changes and report which checks ran, including manual Discord testing.
-   Update `.env.example` for new variables and `CHANGELOG.md` when applicable.
-4. Leave changes for review. Push, open a PR or merge only when explicitly authorized.
+2. Use [$test-quality](.agents/skills/test-quality/SKILL.md) when changing behavior,
+   fixing bugs or reviewing tests. Add or update coverage and run focused tests.
+3. Use [$pr-maintenance](.agents/skills/pr-maintenance/SKILL.md) for PR preparation,
+   CI checks and conflict resolution. Update `.env.example` for new variables and
+   `CHANGELOG.md` when applicable. Follow the [PR template](.github/pull_request_template.md).
+4. For nontrivial changes and before opening any PR, ask the independent
+   [reviewer](.codex/agents/reviewer.toml) to inspect the final diff against the
+   target branch. Address findings, rerun affected checks and request another
+   review after substantive fixes. If the reviewer is unavailable, report the gap
+   and pause PR creation.
+5. Push, open a PR or merge only when explicitly authorized.
