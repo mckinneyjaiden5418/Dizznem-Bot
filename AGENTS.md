@@ -4,6 +4,10 @@ Dizznem Bot is a discord.py community bot with an economy, stocks, games, voice 
 and AI chat. See [README.md](README.md) for features and [CONTRIBUTING.md](CONTRIBUTING.md)
 for contributor guidance.
 
+Prefer the simplest complete solution. Reuse existing patterns and helpers before
+introducing new abstractions or dependencies. Never sacrifice correctness, security,
+reliability, or meaningful test coverage for brevity.
+
 ## Where changes belong
 
 - `python/main.py` validates configuration, initializes SQLite and handles shutdown.
