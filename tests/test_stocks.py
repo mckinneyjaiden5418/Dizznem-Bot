@@ -3,6 +3,7 @@
 import sqlite3
 from collections.abc import Callable
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -27,16 +28,10 @@ from utils.money.stocks import (
 
 
 @pytest.fixture
-def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Set up a temporary stocks database with a fresh user cache."""
-    db_path: Path = tmp_path / "users.db"
-
-    monkeypatch.setattr("user.DB_PATH", db_path)
-    monkeypatch.setattr("user.USER_CACHE", {})
-
-    init_db()
-    ensure_stocks_tables(db_path)
-    return db_path
+def db(users_db: Path) -> Path:
+    """Add stock tables to the isolated users database."""
+    ensure_stocks_tables(users_db)
+    return users_db
 
 
 @pytest.fixture
@@ -57,23 +52,10 @@ def funded_user(db: Path) -> tuple[Path, int, str]:
 class TestEnsureStocksTables:
     """Tests for ensure_stocks_tables."""
 
-    def test_creates_stock_prices_table(self, db: Path) -> None:
-        """Test that the stock_prices table is created."""
+    def test_creates_both_stock_tables(self, db: Path) -> None:
         with sqlite3.connect(db) as conn:
-            tables: list[tuple[str]] = conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'",
-            ).fetchall()
-        table_names: list[str] = [t[0] for t in tables]
-        assert "stock_prices" in table_names
-
-    def test_creates_user_stocks_table(self, db: Path) -> None:
-        """Test that the user_stocks table is created."""
-        with sqlite3.connect(db) as conn:
-            tables: list[tuple[str]] = conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'",
-            ).fetchall()
-        table_names: list[str] = [t[0] for t in tables]
-        assert "user_stocks" in table_names
+            tables = conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            assert {"stock_prices", "user_stocks"} <= {name for (name,) in tables}
 
     def test_seeds_default_prices(self, db: Path) -> None:
         """Test that default stock prices are seeded into the database."""
@@ -115,10 +97,24 @@ class TestGetAllPrices:
 class TestIsMarketOpen:
     """Tests for is_market_open."""
 
-    def test_returns_bool(self) -> None:
-        """Test that is_market_open returns a boolean."""
-        result: bool = is_market_open()
-        assert isinstance(result, bool)
+    @pytest.mark.parametrize(
+        ("instant", "expected"),
+        [
+            ("2026-02-02T14:29:59", False),  # Monday
+            ("2026-02-02T14:30:00", True),
+            ("2026-02-06T18:00:00", True),  # Friday
+            ("2026-02-06T21:00:00", True),
+            ("2026-02-06T21:00:01", False),
+            ("2026-02-07T18:00:00", False),  # Saturday
+            ("2026-02-08T18:00:00", False),  # Sunday
+        ],
+    )
+    def test_weekday_window_utc(self, instant: str, expected: bool) -> None:
+        """Characterize the bot's current fixed UTC window, including both endpoints."""
+        with patch("utils.money.stocks.datetime") as clock:
+            current = datetime.fromisoformat(instant).replace(tzinfo=UTC)
+            clock.now.side_effect = lambda tz: current.astimezone(tz)
+            assert is_market_open() is expected
 
 
 class TestStockMap:

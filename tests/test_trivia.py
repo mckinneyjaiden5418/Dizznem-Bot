@@ -1,5 +1,6 @@
 """Tests for utils/money/trivia.py."""
 
+import pytest
 from utils.money.trivia import TRIVIA_LIST, VALID_ANSWERS, get_random_question
 
 
@@ -9,10 +10,6 @@ class TestValidAnswers:
     def test_valid_answers_contains_abcd(self) -> None:
         """Test that VALID_ANSWERS contains the expected letters."""
         assert frozenset({"a", "b", "c", "d"}) == VALID_ANSWERS
-
-    def test_valid_answers_does_not_contain_e(self) -> None:
-        """Test that VALID_ANSWERS does not include invalid answer options."""
-        assert "e" not in VALID_ANSWERS
 
 
 class TestTriviaList:
@@ -47,32 +44,13 @@ class TestTriviaList:
         assert answers_used == VALID_ANSWERS
 
 
-class TestGetRandomQuestion:
-    """Tests for get_random_question."""
-
-    def test_returns_three_values(self) -> None:
-        """Test that get_random_question returns three values."""
-        result: tuple[str, list[str], str] = get_random_question()
-        assert len(result) == 3  # noqa: PLR2004
-
-    def test_question_is_string(self) -> None:
-        """Test that the returned question is a string."""
-        question, _, _ = get_random_question()
+def test_selected_question_keeps_its_choices_and_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise each possible selection without relying on repeated random draws."""
+    assert len({entry["question"] for entry in TRIVIA_LIST}) > 1
+    for index, entry in enumerate(TRIVIA_LIST):
+        expected = entry["question"], list(entry["choices"]), entry["answer"]
+        monkeypatch.setattr("utils.money.trivia.random.choice", lambda pool, i=index: pool[i])
+        question, choices, answer = get_random_question()
         assert isinstance(question, str)
-
-    def test_choices_is_list_of_four(self) -> None:
-        """Test that returned choices are a list of four elements."""
-        _, choices, _ = get_random_question()
         assert isinstance(choices, list)
-        assert len(choices) == 4  # noqa: PLR2004
-
-    def test_answer_is_valid(self) -> None:
-        """Test that the returned answer is valid."""
-        _, _, answer = get_random_question()
-        assert answer in VALID_ANSWERS
-
-    def test_returns_different_questions(self) -> None:
-        """Test that get_random_question can return different questions over repeated calls."""
-        # Run 20 times — statistically near-impossible to always get the same one
-        results: set[str] = {get_random_question()[0] for _ in range(20)}
-        assert len(results) > 1
+        assert (question, choices, answer) == expected

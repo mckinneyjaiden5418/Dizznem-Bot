@@ -1,6 +1,5 @@
 """Tests for utils/money/store_views.py."""
 
-import sqlite3
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
@@ -11,30 +10,14 @@ from utils.money.store_views import PrestigeConfirmView, StoreView
 
 
 @pytest.fixture
-def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Set up a temporary users database with a fresh user cache."""
-    db_path: Path = tmp_path / "users.db"
-
-    monkeypatch.setattr("user.DB_PATH", db_path)
-    monkeypatch.setattr("user.USER_CACHE", {})
-    monkeypatch.setattr("utils.money.store_views.USERS_DB_PATH", db_path)
-
-    with sqlite3.connect(db_path) as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-                id INTEGER PRIMARY KEY,
-                name TEXT NOT NULL,
-                money REAL DEFAULT 0,
-                prestige INTEGER DEFAULT 0,
-                level INTEGER DEFAULT 0,
-                message_count INTEGER DEFAULT 0
-            )
-            """,
-        )
-
-    ensure_stocks_tables(db_path)
-    return db_path
+def db(users_db: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Keep prestige resets and quote submissions in the test directory."""
+    monkeypatch.setattr("utils.money.store_views.USERS_DB_PATH", users_db)
+    monkeypatch.setattr(
+        "utils.money.store_views.INSPIRATION_DB_PATH", users_db.with_name("inspiration.db"),
+    )
+    ensure_stocks_tables(users_db)
+    return users_db
 
 
 class TestStoreViewCheckBalance:

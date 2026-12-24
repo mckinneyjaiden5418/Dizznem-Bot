@@ -47,20 +47,11 @@ class TestEnsureCountDb:
 class TestIncrementCount:
     """Tests for increment_count."""
 
-    def test_increments_from_zero(self, db: Path) -> None:
-        """Test that increment_count increases a zero value to one."""
-        result: int = increment_count(db)
-        assert result == 1
-
-    def test_increments_multiple_times(self, db: Path) -> None:
-        """Test that increment_count correctly increments multiple times."""
-        increment_count(db)
-        increment_count(db)
-        result: int = increment_count(db)
-        assert result == 3  # noqa: PLR2004
-
-    def test_returns_new_count(self, db: Path) -> None:
-        """Test that increment_count returns the updated count value."""
-        result: int = increment_count(db)
-        assert isinstance(result, int)
-        assert result > 0
+    def test_returns_and_persists_each_increment(self, db: Path) -> None:
+        for expected in (1, 2, 3):
+            result = increment_count(db)
+            assert type(result) is int
+            assert result == expected
+            with sqlite3.connect(db) as conn:
+                row = conn.execute("SELECT count FROM count WHERE id = 1").fetchone()
+            assert row == (expected,)
