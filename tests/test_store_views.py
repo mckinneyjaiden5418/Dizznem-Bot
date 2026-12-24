@@ -2,6 +2,7 @@
 
 import sqlite3
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from user import User
@@ -76,7 +77,7 @@ class TestStoreViewDeduct:
         user: User = User.create_if_not_exists(user_id=4, username="test")
         user.money = 100
         view: StoreView = StoreView(user_id=4, balance=100, prestige=0, bot=None)
-        await view._deduct(30)  # noqa: SLF001
+        assert await view._deduct(30)  # noqa: SLF001
         assert user.money == 70  # noqa: PLR2004
 
     async def test_deduct_cannot_be_tricked_by_stale_snapshot(self, db: Path) -> None:
@@ -84,9 +85,89 @@ class TestStoreViewDeduct:
         user: User = User.create_if_not_exists(user_id=5, username="test")
         user.money = 50
         view: StoreView = StoreView(user_id=5, balance=999_999, prestige=0, bot=None)
-        await view._deduct(30)  # noqa: SLF001
+        assert await view._deduct(30)  # noqa: SLF001
+        assert not await view._deduct(30)  # noqa: SLF001
         assert user.money == 20  # noqa: PLR2004
         assert view.balance == 20  # noqa: PLR2004, SLF001
+
+
+class TestStoreModals:
+    """Exercise the callbacks registered when a purchase modal opens."""
+
+    @pytest.mark.parametrize(
+        ("action", "cost"),
+        [("add_quote", 100_000), ("send_inspo", 1_000_000), ("send_qotd", 10_000_000)],
+    )
+    @pytest.mark.parametrize("shortfall", [0, 1], ids=["exact_cost", "balance_dropped"])
+    async def test_charge_at_submission(
+        self,
+        db: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        action: str,
+        cost: int,
+        shortfall: int,
+    ) -> None:
+        """Only fulfill the purchase if the live balance still covers the price."""
+        save_quote = Mock()
+        monkeypatch.setattr("utils.money.store_views.add_quote", save_quote)
+        channel = Mock(send=AsyncMock())
+        bot = Mock()
+        bot.get_channel.return_value = channel
+        user = User.create_if_not_exists(user_id=1, username="test")
+        user.money = cost * 2
+        view = StoreView(user_id=user.id, balance=user.money, prestige=0, bot=bot)
+        opening = Mock(response=AsyncMock())
+        await getattr(view, action).callback(opening)
+        modal = opening.response.send_modal.await_args.args[0]
+        assert user.money == cost * 2
+
+        user.money = cost - shortfall
+        submit = Mock(response=AsyncMock())
+        submit.user.display_name = "test"
+        text = "A little progress every day adds up."
+        await modal.on_submit_fn(submit, text)
+
+        submit.response.send_message.assert_awaited_once()
+        if shortfall:
+            assert user.money == cost - shortfall
+            save_quote.assert_not_called()
+            channel.send.assert_not_awaited()
+            reply = submit.response.send_message.await_args.kwargs
+            assert reply["ephemeral"] is True
+            assert "Insufficient Funds" in reply["embed"].title
+            return
+
+        assert user.money == view.balance == 0
+        if action == "add_quote":
+            save_quote.assert_called_once()
+            assert save_quote.call_args.args[1] == text
+        else:
+            channel.send.assert_awaited_once()
+            assert channel.send.await_args.kwargs["embed"].description == text
+
+    async def test_invalid_quote_is_free(
+        self,
+        db: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Reject invalid text without charging or saving it."""
+        save_quote = Mock()
+        monkeypatch.setattr("utils.money.store_views.add_quote", save_quote)
+        user = User.create_if_not_exists(user_id=1, username="test")
+        user.money = 100_000
+        view = StoreView(user_id=user.id, balance=user.money, prestige=0, bot=Mock())
+        opening = Mock(response=AsyncMock())
+        await view.add_quote.callback(opening)
+        modal = opening.response.send_modal.await_args.args[0]
+
+        submit = Mock(response=AsyncMock())
+        await modal.on_submit_fn(submit, "x")
+
+        assert user.money == view.balance == 100_000
+        save_quote.assert_not_called()
+        reply = submit.response.send_message.await_args.kwargs
+        assert reply["ephemeral"] is True
+        assert "Invalid Quote" in reply["embed"].title
 
 
 class TestPrestigeConfirmViewLiveCheck:
