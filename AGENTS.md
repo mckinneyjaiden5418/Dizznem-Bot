@@ -32,12 +32,13 @@ for contributor guidance.
 
 Use the dev container or an activated Python 3.12+ virtual environment. CI uses 3.12.
 From the repository root, install dependencies once and run the
-[CI checks](.github/workflows/tests.yml) before opening a PR.
+[CI checks](.github/workflows/tests.yml) before opening a PR. The local pytest
+command also reports up to ten of the slowest test phases.
 
 ```sh
 python -m pip install -r requirements.txt
 ruff check .
-pytest -v
+pytest -v --durations=10
 ```
 
 Ruff checks import order (`ruff.toml`). Pytest runs async tests automatically (`pytest.ini`).
@@ -51,8 +52,9 @@ under `data/`. YouTube playback needs FFmpeg and libopus.
 ## Change workflow
 
 1. Branch from `main` with a descriptive name such as `fix/gamble-cooldown`. Keep each PR focused.
-2. Use [$test-quality](.agents/skills/test-quality/SKILL.md) when changing behavior,
-   fixing bugs or reviewing tests. Add or update coverage and run focused tests.
+2. Use [$test-quality](.agents/skills/test-quality/SKILL.md) for behavior changes,
+   bug fixes, performance work and test cleanup or review. Report test and
+   evaluation timings with the results.
 3. Use [$pr-maintenance](.agents/skills/pr-maintenance/SKILL.md) for PR preparation,
    CI checks and conflict resolution. Update `.env.example` for new variables and
    `CHANGELOG.md` when applicable. Follow the [PR template](.github/pull_request_template.md).

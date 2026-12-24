@@ -13,6 +13,10 @@ live balances, dirty tracking and partial writes where relevant. Look for blocke
 event loops, races, missed awaits, command regressions and untested failure paths.
 Flag maintainability problems with concrete consequences. Skip style preferences.
 
+Use the repository's test-quality skill in review-only mode for behavior or test
+changes. Check invariant coverage, performance risks, timing evidence and any
+coverage lost through deletions. Distinguish missing evidence from a regression.
+
 Report findings in descending severity. For each, give High, Medium or Low,
 path:line, the triggering scenario, impact and a specific fix or test.
 Separate uncertainties from confirmed defects. If none are found, say so.
