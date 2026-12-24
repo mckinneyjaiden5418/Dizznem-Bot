@@ -1,11 +1,13 @@
 """Tests for utils/money/roblox.py."""
 
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock, patch
 
 import pytest
 import utils.money.roblox as roblox_util
 from utils.money.roblox import (
-    ROGUE_QUESTIONS,
+    CACHE_TTL,
     CharacterEntry,
     GameCache,
     build_entries,
@@ -44,18 +46,19 @@ def make_entry(
     )
 
 
-def inject_cache(game: str, data: dict, age: timedelta = timedelta(hours=0)) -> None:
-    """Inject a fake cache entry via the public set_cache helper.
+@pytest.fixture(autouse=True)
+def isolate_cache(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Keep cached characters local to each test and fail on unexpected network calls."""
+    clear_cache()
+    unexpected_request = Mock(side_effect=AssertionError("Unexpected wiki request"))
+    monkeypatch.setattr(roblox_util, "api_get", unexpected_request)
+    yield
+    clear_cache()
 
-    Args:
-        game (str): "aba" or "rogue".
-        data (dict): Category data to cache.
-        age (timedelta): How old to make the cache entry.
-    """
-    set_cache(
-        game,
-        GameCache(data=data, cached_at=datetime.now(tz=UTC) - age),
-    )
+
+def inject_cache(game: str, data: dict) -> None:
+    """Seed a fresh cache without contacting the wiki."""
+    set_cache(game, GameCache(data=data, cached_at=datetime.now(tz=UTC)))
 
 
 class TestCheckAnswer:
@@ -76,10 +79,6 @@ class TestCheckAnswer:
     def test_strips_whitespace(self) -> None:
         """Test that whitespace is ignored in answers."""
         assert check_answer("fischeran", "  fischeran  ") is True
-
-    def test_nickname_resolves_correctly(self) -> None:
-        """Test that nicknames resolve correctly to the expected answer."""
-        assert check_answer("fischeran", "fisch") is True
 
     def test_wrong_nickname_fails(self) -> None:
         """Test that an incorrect nickname is rejected."""
@@ -103,117 +102,51 @@ class TestCheckAnswer:
 
 
 class TestNicknames:
-    """Tests for nicknames."""
+    """Check aliases, alternate spellings and unchanged names."""
 
-    def test_known_nickname_resolved(self) -> None:
-        """Test that a known nickname resolves to the correct value."""
-        assert nicknames("fisch") == "fischeran"
+    @pytest.mark.parametrize(
+        ("nickname", "canonical"),
+        [
+            ("fisch", "fischeran"),
+            ("pd", "phoenix down"),
+            ("wka", "amulet of the white king"),
+            ("white kings amulet", "amulet of the white king"),
+            ("ff", "fairfrozen"),
+            ("philosophers stone", "philosopher's stone"),
+            ("lannis", "lannis' amulet"),
+            ("lannis amulet", "lannis' amulet"),
+            ("gdull", "greater dullahan"),
+            ("greater dull", "greater dullahan"),
+            ("gnav", "greater navaran"),
+            ("redacted", "evil eye"),
+            ("phoenix clown", "phoenix down"),
+            ("mscroom key", "scroom key"),
+            ("ice drag", "ice dragon"),
+            ("fischeran", "fischeran"),
+            ("totallyrandom", "totallyrandom"),
+            ("FISCH", "fischeran"),
+            ("lava serpent", "lava snake"),
+            ("tundra dragon", "ice dragon"),
+            ("sigil shrieker", "sealed shrieker"),
+            ("sigil shriekers", "sealed shrieker"),
+            ("mscroom", "metascroom"),
+            ("metal scroom", "metascroom"),
+        ],
+    )
+    def test_lookup(self, nickname: str, canonical: str) -> None:
+        assert nicknames(nickname) == canonical
 
-    def test_pd_resolves(self) -> None:
-        """Test that 'pd' resolves to the expected item."""
-        assert nicknames("pd") == "phoenix down"
-
-    def test_wka_resolves(self) -> None:
-        """Test that 'wka' resolves to the expected item."""
-        assert nicknames("wka") == "amulet of the white king"
-
-    def test_white_kings_amulet_resolves(self) -> None:
-        """Test that 'white kings amulet' resolves to the expected item."""
-        assert nicknames("white kings amulet") == "amulet of the white king"
-
-    def test_ff_resolves(self) -> None:
-        """Test that 'ff' resolves to the expected item."""
-        assert nicknames("ff") == "fairfrozen"
-
-    def test_philosophers_stone_alternate_spelling(self) -> None:
-        """Test that alternate spellings resolve correctly."""
-        assert nicknames("philosophers stone") == "philosopher's stone"
-
-    def test_lannis_resolves(self) -> None:
-        """Test that 'lannis' resolves to the expected item."""
-        assert nicknames("lannis") == "lannis' amulet"
-
-    def test_lannis_amulet_resolves(self) -> None:
-        """Test that 'lannis amulet' resolves to the expected item."""
-        assert nicknames("lannis amulet") == "lannis' amulet"
-
-    def test_gdull_resolves(self) -> None:
-        """Test that 'gdull' resolves to greater dullahan."""
-        assert nicknames("gdull") == "greater dullahan"
-
-    def test_greater_dull_resolves(self) -> None:
-        """Test that 'greater dull' resolves to greater dullahan."""
-        assert nicknames("greater dull") == "greater dullahan"
-
-    def test_gnav_resolves(self) -> None:
-        """Test that 'gnav' resolves to greater navaran."""
-        assert nicknames("gnav") == "greater navaran"
-
-    def test_redacted_resolves(self) -> None:
-        """Test that 'redacted' resolves to evil eye."""
-        assert nicknames("redacted") == "evil eye"
-
-    def test_phoenix_clown_resolves(self) -> None:
-        """Test that 'phoenix clown' resolves to phoenix down."""
-        assert nicknames("phoenix clown") == "phoenix down"
-
-    def test_mscroom_key_resolves(self) -> None:
-        """Test that 'mscroom key' resolves to scroom key."""
-        assert nicknames("mscroom key") == "scroom key"
-
-    def test_ice_drag_resolves(self) -> None:
-        """Test that 'ice drag' resolves to ice dragon."""
-        assert nicknames("ice drag") == "ice dragon"
-
-    def test_unknown_name_returns_itself(self) -> None:
-        """Test that unknown valid names return themselves."""
-        assert nicknames("fischeran") == "fischeran"
-
-    def test_unknown_name_no_match(self) -> None:
-        """Test that totally unknown names are returned unchanged."""
-        assert nicknames("totallyrandom") == "totallyrandom"
-
-    def test_case_insensitive_lookup(self) -> None:
-        """Test that nickname lookup ignores case."""
-        assert nicknames("FISCH") == "fischeran"
-
-    def test_lava_serpent_alias(self) -> None:
-        """Test that 'lava serpent' resolves to the proper alias."""
-        assert nicknames("lava serpent") == "lava snake"
-
-    def test_tundra_dragon_alias(self) -> None:
-        """Test that 'tundra dragon' resolves to the proper alias."""
-        assert nicknames("tundra dragon") == "ice dragon"
-
-    def test_sigil_shrieker_variants(self) -> None:
-        """Test that both sigil shrieker variants resolve correctly."""
-        assert nicknames("sigil shrieker") == "sealed shrieker"
-        assert nicknames("sigil shriekers") == "sealed shrieker"
-
-    def test_mscroom_variants(self) -> None:
-        """Test that both mscroom variants resolve correctly."""
-        assert nicknames("mscroom") == "metascroom"
-        assert nicknames("metal scroom") == "metascroom"
-
-
-class TestCheckAnswerWithNicknames:
-    """Integration tests for check_answer resolving nicknames."""
-
-    def test_fisch_resolves(self) -> None:
-        """Test that 'fisch' resolves to fischeran."""
-        assert check_answer("fischeran", "fisch") is True
-
-    def test_pd_resolves(self) -> None:
-        """Test that 'pd' resolves to phoenix down."""
-        assert check_answer("phoenix down", "pd") is True
-
-    def test_mscroom_resolves(self) -> None:
-        """Test that 'mscroom' resolves to metascroom."""
-        assert check_answer("metascroom", "mscroom") is True
-
-    def test_metal_scroom_resolves(self) -> None:
-        """Test that 'metal scroom' resolves to metascroom."""
-        assert check_answer("metascroom", "metal scroom") is True
+    @pytest.mark.parametrize(
+        ("answer", "nickname"),
+        [
+            ("fischeran", "fisch"),
+            ("phoenix down", "pd"),
+            ("metascroom", "mscroom"),
+            ("metascroom", "metal scroom"),
+        ],
+    )
+    def test_answer_accepts_nickname(self, answer: str, nickname: str) -> None:
+        assert check_answer(answer, nickname) is True
 
 
 class TestFetchCategoryMembers:
@@ -438,7 +371,6 @@ class TestPopulateCacheBlocking:
             "build_entries",
             lambda *_a: [make_entry("Goku"), make_entry("Naruto Uzumaki")],
         )
-        clear_cache()
         populate_cache_blocking("aba")
         cached: GameCache | None = get_cache("aba")
         assert cached is not None
@@ -455,7 +387,6 @@ class TestPopulateCacheBlocking:
             "build_entries",
             lambda *_a: [make_entry("Fischeran")],
         )
-        clear_cache()
         populate_cache_blocking("rogue")
         cached: GameCache | None = get_cache("rogue")
         assert cached is not None
@@ -465,7 +396,6 @@ class TestPopulateCacheBlocking:
     def test_cache_timestamp_is_recent(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Test that the cache timestamp is set to approximately now."""
         monkeypatch.setattr(roblox_util, "build_entries", lambda *_a: [])
-        clear_cache()
         before: datetime = datetime.now(tz=UTC)
         populate_cache_blocking("aba")
         after: datetime = datetime.now(tz=UTC)
@@ -477,126 +407,71 @@ class TestPopulateCacheBlocking:
 class TestQuestion:
     """Tests for question."""
 
-    pytestmark = pytest.mark.asyncio
-
-    async def test_aba_returns_correct_structure(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
+    @pytest.mark.parametrize(
+        ("age", "refresh"),
+        [
+            pytest.param(None, True, id="missing"),
+            pytest.param(timedelta(hours=1), False, id="fresh"),
+            pytest.param(CACHE_TTL, False, id="at-expiry"),
+            pytest.param(CACHE_TTL + timedelta(seconds=1), True, id="expired"),
+        ],
+    )
+    async def test_question_refreshes_only_when_needed(
+        self, age: timedelta | None, refresh: bool,
     ) -> None:
-        """Test that question() returns the correct tuple structure for aba."""
-        inject_cache(
-            "aba",
-            {"character": [make_entry("Goku", "https://img.example.com/goku.png")]},
-        )
+        """Serve fresh data, refresh missing or stale data and reuse the result."""
+        now = datetime(2026, 2, 2, tzinfo=UTC)
+        cached = make_entry("Goku", "https://img.example.com/goku.png")
+        if age is not None:
+            set_cache("aba", GameCache(data={"character": [cached]}, cached_at=now - age))
 
-        async def fake_ensure(game: str) -> None:
-            pass
+        new_image = "https://img.example.com/new.png"
+        with (
+            patch.object(roblox_util, "datetime") as clock,
+            patch.object(roblox_util, "fetch_category_members", return_value=["New"]) as fetch,
+            patch.object(roblox_util, "fetch_image_url", return_value=new_image) as image,
+        ):
+            clock.now.return_value = now
+            expected = (new_image, "New") if refresh else (cached["image_url"], "Goku")
+            for _ in range(2):
+                url, prompt, answer = await question("aba")
+                assert (url, answer) == expected
+                assert prompt == "What character is this?"
+            assert fetch.call_count == image.call_count == int(refresh)
 
-        async def fake_resolve(_wiki: str, _entry: CharacterEntry) -> str:
-            return "https://img.example.com/goku.png"
-
-        monkeypatch.setattr(roblox_util, "ensure_cache", fake_ensure)
-        monkeypatch.setattr(roblox_util, "resolve_image", fake_resolve)
-
-        image_url: str | None
-        trivia_question: str
-        answer: str
-        image_url, trivia_question, answer = await question("aba")
-        assert trivia_question == "What character is this?"
-        assert answer == "Goku"
-        assert image_url == "https://img.example.com/goku.png"
-
+    @pytest.mark.parametrize(
+        ("category", "name", "prompt"),
+        [
+            ("race", "Fischeran", "What race is this?"),
+            ("artifact", "Phoenix Down", "What artifact is this?"),
+            ("creature", "Lava Snake", "What creature is this?"),
+        ],
+    )
     async def test_rogue_question_text_matches_category(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
+        self, category: str, name: str, prompt: str, monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Test that rogue returns a valid question for whichever category is picked."""
+        """Select a known category and verify its prompt, image and answer together."""
         inject_cache(
             "rogue",
             {
-                "race": [make_entry("Fischeran", "https://img.example.com/f.png")],
-                "artifact": [
-                    make_entry("Phoenix Down", "https://img.example.com/pd.png"),
-                ],
-                "creature": [
-                    make_entry("Lava Snake", "https://img.example.com/ls.png"),
-                ],
+                "race": [make_entry("Fischeran", "https://img.example.com/race.png")],
+                "artifact": [make_entry("Phoenix Down", "https://img.example.com/artifact.png")],
+                "creature": [make_entry("Lava Snake", "https://img.example.com/creature.png")],
             },
         )
 
-        async def fake_ensure(game: str) -> None:
-            pass
+        def choose(options: list) -> str | CharacterEntry:
+            return category if category in options else options[0]
 
-        async def fake_resolve(_wiki: str, entry: CharacterEntry) -> str | None:
-            return entry["image_url"]
-
-        monkeypatch.setattr(roblox_util, "ensure_cache", fake_ensure)
-        monkeypatch.setattr(roblox_util, "resolve_image", fake_resolve)
-
-        for _ in range(20):
-            _image_url: str | None
-            trivia_question: str
-            answer: str
-            _image_url, trivia_question, answer = await question("rogue")
-            assert trivia_question in ROGUE_QUESTIONS.values()
-            assert isinstance(answer, str)
+        monkeypatch.setattr(roblox_util.random, "choice", choose)
+        assert await question("rogue") == (
+            f"https://img.example.com/{category}.png", prompt, name,
+        )
 
     async def test_invalid_game_raises(self) -> None:
         """Test that an invalid game name raises ValueError."""
         with pytest.raises(ValueError, match="Unknown game"):
             await question("minecraft")
-
-    async def test_cache_miss_triggers_populate(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """Test that a missing cache entry triggers populate."""
-        clear_cache()
-        populate_called: bool = False
-
-        async def fake_ensure(game: str) -> None:
-            nonlocal populate_called
-            populate_called = True
-            inject_cache(
-                game,
-                {"character": [make_entry("Goku", "https://img.example.com/goku.png")]},
-            )
-
-        async def fake_resolve(wiki: str, entry: CharacterEntry) -> str:  # noqa: ARG001
-            return "https://img.example.com/goku.png"
-
-        monkeypatch.setattr(roblox_util, "ensure_cache", fake_ensure)
-        monkeypatch.setattr(roblox_util, "resolve_image", fake_resolve)
-        await question("aba")
-        assert populate_called
-
-    async def test_stale_cache_triggers_repopulate(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """Test that a stale cache entry triggers repopulation."""
-        inject_cache(
-            "aba",
-            {"character": [make_entry("Goku")]},
-            age=timedelta(hours=25),
-        )
-        repopulate_called: bool = False
-
-        async def fake_ensure(game: str) -> None:
-            nonlocal repopulate_called
-            repopulate_called = True
-            inject_cache(
-                game,
-                {"character": [make_entry("Goku", "https://img.example.com/goku.png")]},
-            )
-
-        async def fake_resolve(wiki: str, entry: CharacterEntry) -> str:  # noqa: ARG001
-            return "https://img.example.com/goku.png"
-
-        monkeypatch.setattr(roblox_util, "ensure_cache", fake_ensure)
-        monkeypatch.setattr(roblox_util, "resolve_image", fake_resolve)
-        await question("aba")
-        assert repopulate_called
 
     async def test_retries_until_image_found(
         self,
@@ -612,14 +487,10 @@ class TestQuestion:
         def fake_choice(_seq: list) -> CharacterEntry:
             return picks.pop(0)
 
-        async def fake_ensure(game: str) -> None:
-            pass
-
         async def fake_resolve(_wiki: str, entry: CharacterEntry) -> str | None:
             return entry["image_url"]
 
         monkeypatch.setattr(roblox_util.random, "choice", fake_choice)
-        monkeypatch.setattr(roblox_util, "ensure_cache", fake_ensure)
         monkeypatch.setattr(roblox_util, "resolve_image", fake_resolve)
 
         image_url: str | None
@@ -647,19 +518,16 @@ class TestQuestion:
             pools_seen.append([e["name"] for e in seq])
             return seq[0]
 
-        async def fake_ensure(game: str) -> None:
-            pass
-
         async def fake_resolve(_wiki: str, entry: CharacterEntry) -> str | None:
             return entry["image_url"]
 
         monkeypatch.setattr(roblox_util.random, "choice", fake_choice)
-        monkeypatch.setattr(roblox_util, "ensure_cache", fake_ensure)
         monkeypatch.setattr(roblox_util, "resolve_image", fake_resolve)
 
-        await question("aba")
+        _, _, answer = await question("aba")
 
-        assert all("Bad" not in pool for pool in pools_seen)
+        assert answer == "Good"
+        assert pools_seen and all("Bad" not in pool for pool in pools_seen)
 
     async def test_pool_excludes_freshly_confirmed_entry_on_reroll(
         self,
@@ -680,16 +548,12 @@ class TestQuestion:
             pools_seen.append([e["name"] for e in seq])
             return picks.pop(0)
 
-        async def fake_ensure(game: str) -> None:
-            pass
-
         async def fake_resolve(_wiki: str, entry: CharacterEntry) -> str | None:
             if entry["image_url"] is None:
                 entry["confirmed_no_image"] = True
             return entry["image_url"]
 
         monkeypatch.setattr(roblox_util.random, "choice", fake_choice)
-        monkeypatch.setattr(roblox_util, "ensure_cache", fake_ensure)
         monkeypatch.setattr(roblox_util, "resolve_image", fake_resolve)
 
         await question("aba")
@@ -707,15 +571,11 @@ class TestQuestion:
 
         resolve_calls: int = 0
 
-        async def fake_ensure(game: str) -> None:
-            pass
-
         async def fake_resolve(_wiki: str, _entry: CharacterEntry) -> None:
             nonlocal resolve_calls
             resolve_calls += 1
             return None
 
-        monkeypatch.setattr(roblox_util, "ensure_cache", fake_ensure)
         monkeypatch.setattr(roblox_util, "resolve_image", fake_resolve)
 
         image_url: str | None
@@ -732,13 +592,9 @@ class TestQuestion:
         """Test that question() succeeds even when no image is available."""
         inject_cache("aba", {"character": [make_entry("Goku")]})
 
-        async def fake_ensure(game: str) -> None:
-            pass
-
         async def fake_resolve(_wiki: str, _entry: CharacterEntry) -> None:
             return None
 
-        monkeypatch.setattr(roblox_util, "ensure_cache", fake_ensure)
         monkeypatch.setattr(roblox_util, "resolve_image", fake_resolve)
 
         image_url: str | None
