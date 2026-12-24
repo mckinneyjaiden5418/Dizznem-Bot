@@ -1,5 +1,6 @@
 """Number related util."""
 
+import math
 from pathlib import Path
 
 from user import User
@@ -19,26 +20,25 @@ def format_number(number: float) -> str:
     return formatted_money.removesuffix(".00")
 
 
-def convert_money_str(money_str: str) -> float:
-    """Convert money string to valid float.
+def convert_money_str(money_str: str | int | float) -> float:
+    """Parse a finite amount, leaving sign and limit checks to the command.
 
     Args:
-        money_str (str): Money formatted string.
+        money_str: Formatted currency or a numeric amount.
 
-    Returns:
-        float: Valid float.
+    Raises:
+        ValueError: If the amount is invalid or outside the finite float range.
     """
-    if isinstance(money_str, (int, float)):
-        return money_str
-
-    cleaned: str = money_str.replace("$", "").replace(",", "").strip()
+    if isinstance(money_str, str):
+        money_str = money_str.replace("$", "").replace(",", "").strip()
 
     try:
-        value = float(cleaned)
-    except ValueError as e:
-        msg: str = f"Invalid money value: {money_str}"
-        raise ValueError(msg) from e
+        value = float(money_str)
+    except (ValueError, OverflowError) as exc:
+        raise ValueError("Invalid money value.") from exc
 
+    if not math.isfinite(value):
+        raise ValueError("Money must be finite.")
     return value
 
 

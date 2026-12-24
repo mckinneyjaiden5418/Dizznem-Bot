@@ -1,5 +1,7 @@
 """Money bot commands."""
 
+import math
+from decimal import Decimal, Inexact, localcontext
 from typing import Final
 
 from bot.bot import DizznemBot
@@ -11,6 +13,27 @@ from utils.general import reset_cd
 from utils.money.stocks import USERS_DB_PATH
 from utils.money.store_views import StoreView
 from utils.numbers import convert_money_str, format_number, get_net_worth
+
+
+def _balance_after_transfer(balance: float, change: Decimal) -> float | None:
+    """Return the updated balance only if it can represent the signed payment."""
+    if not math.isfinite(balance):
+        return None
+
+    # Carry out the payment in decimal, then verify the float we would store.
+    with localcontext() as context:
+        context.clear_flags()
+        target = Decimal(str(balance)) + change
+        if context.flags[Inexact]:
+            return None
+    after = float(target)
+    if Decimal(str(after)) != target:
+        return None
+    # Even when the decimal text round-trips, a large float can move by
+    # noticeably more or less than the payment in other balance calculations.
+    if not math.isclose(after - balance, float(change), rel_tol=0, abs_tol=1e-6):
+        return None
+    return after
 
 
 class Money(commands.Cog):
@@ -148,8 +171,23 @@ class Money(commands.Cog):
             username=recipient_username,
         )
 
-        recipient_user.money += amount_float
-        sender_user.money -= amount_float
+        payment = Decimal(str(amount_float))
+        sender_after = _balance_after_transfer(sender_user.money, -payment)
+        recipient_after = _balance_after_transfer(recipient_user.money, payment)
+        if sender_after is None or recipient_after is None:
+            reset_cd(ctx=ctx)
+            await ctx.send(
+                embed=Embed(
+                    title="Error",
+                    color=Color.red(),
+                    description="Cannot transfer this amount accurately. No money was moved.",
+                ),
+                ephemeral=True,
+            )
+            return
+
+        sender_user.money = sender_after
+        recipient_user.money = recipient_after
 
         embed: Embed = Embed(
             title="💸 Success",
