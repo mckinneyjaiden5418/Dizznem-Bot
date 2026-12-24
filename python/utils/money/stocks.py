@@ -1,7 +1,9 @@
 """Stock market utilities."""
 
+import math
 import sqlite3
 from datetime import datetime, timezone
+from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +13,7 @@ from user import User
 
 USERS_DB_PATH: Path = Path("data/users.db")
 WEEKDAY: int = 4  # 0 - 4 for Monday - Friday
+MAX_SHARES = 2**63 - 1  # SQLite INTEGER limit
 
 STOCK_MAP: dict[str, str | None] = {
     "Dizznem": "TSLA",
@@ -193,6 +196,39 @@ def get_user_stocks(db_path: Path, user_id: int) -> list[tuple[str, int, float]]
     return [(name, qty, qty * price) for name, qty, price in rows]
 
 
+def _valid_quantity(quantity: int) -> bool:
+    """Only whole shares fit the ledger. Booleans are not share counts."""
+    return type(quantity) is int and 0 < quantity <= MAX_SHARES
+
+
+def _trade_amounts(
+    user: User, price: float, quantity: int, *, buy: bool = False,
+) -> tuple[Decimal, float] | None:
+    """Return total and new cash only if the exact share count can be settled."""
+    if not math.isfinite(price) or price <= 0 or not math.isfinite(user.money):
+        return None
+    with localcontext() as context:
+        # A float price has at most 17 significant digits, a SQLite count has 19.
+        context.prec = 40
+        unit_price = Decimal(str(price))
+        exact = unit_price * quantity
+        total = float(exact)
+        # Keep rounding below a millionth of a dollar and of a single share.
+        tolerance = min(Decimal(1), unit_price) * Decimal("1e-6")
+        if not math.isfinite(total) or abs(Decimal.from_float(total) - exact) > tolerance:
+            return None
+    change = -total if buy else total
+    balance = user.money + change
+    if not math.isfinite(balance) or balance == user.money:
+        return None
+    # Check both directions so neither the payment nor existing cash disappears.
+    if not math.isclose(balance - user.money, change, rel_tol=0, abs_tol=float(tolerance)):
+        return None
+    if not math.isclose(balance - change, user.money, rel_tol=0, abs_tol=float(tolerance)):
+        return None
+    return exact, balance
+
+
 def buy_stock(
     db_path: Path,
     user_id: int,
@@ -212,9 +248,12 @@ def buy_stock(
     Returns:
         tuple[bool, str]: (success, message)
     """
+    if not _valid_quantity(quantity):
+        return False, "Enter a positive whole number of shares within the supported range."
     user: User = User.create_if_not_exists(user_id=user_id, username=username)
 
-    with sqlite3.connect(db_path) as conn:
+    with sqlite3.connect(db_path, timeout=0) as conn:
+        conn.execute("BEGIN IMMEDIATE")
         cursor: sqlite3.Cursor = conn.cursor()
         cursor.execute("SELECT price FROM stock_prices WHERE name = ?", (stock_name,))
         row: tuple = cursor.fetchone()
@@ -222,25 +261,30 @@ def buy_stock(
             return False, f"Stock `{stock_name}` does not exist."
 
         price: float = row[0]
-        total_cost: float = price * quantity
+        amounts = _trade_amounts(user, price, quantity, buy=True)
+        if amounts is None:
+            return False, "Cannot charge this purchase accurately."
+        total_cost, balance = amounts
 
-        if user.money < total_cost:
+        if balance < 0:
             return (
                 False,
                 f"Insufficient funds. You need **${total_cost:,.2f}** but have **${user.money:,.2f}**.",  # noqa: E501
             )
 
-        user.money -= total_cost
-
         cursor.execute(
             """
             INSERT INTO user_stocks (user_id, stock_name, quantity)
             VALUES (?, ?, ?)
-            ON CONFLICT(user_id, stock_name) DO UPDATE SET quantity = quantity + ?
+            ON CONFLICT(user_id, stock_name) DO UPDATE
+            SET quantity = quantity + excluded.quantity
+            WHERE typeof(quantity) = 'integer' AND quantity BETWEEN 0 AND ? - excluded.quantity
             """,
-            (user_id, stock_name, quantity, quantity),
+            (user_id, stock_name, quantity, MAX_SHARES),
         )
-        conn.commit()
+        if cursor.rowcount != 1:
+            return False, "Cannot store this number of shares."
+        User.commit_balances(conn, {user: balance})
 
     return True, f"Bought **{quantity}x {stock_name}** for **${total_cost:,.2f}**."
 
@@ -264,24 +308,31 @@ def sell_stock(
     Returns:
         tuple[bool, str]: (success, message)
     """
+    if not _valid_quantity(quantity):
+        return False, "Enter a positive whole number of shares within the supported range."
     user: User = User.create_if_not_exists(user_id=user_id, username=username)
 
-    with sqlite3.connect(db_path) as conn:
+    with sqlite3.connect(db_path, timeout=0) as conn:
+        conn.execute("BEGIN IMMEDIATE")
         cursor: sqlite3.Cursor = conn.cursor()
         cursor.execute(
             "SELECT quantity FROM user_stocks WHERE user_id = ? AND stock_name = ?",
             (user_id, stock_name),
         )
         row: tuple = cursor.fetchone()
-        if row is None or row[0] < quantity:
+        if row is None or not _valid_quantity(row[0]) or row[0] < quantity:
             owned: int = row[0] if row else 0
             return False, f"You only own **{owned}x {stock_name}**."
 
         cursor.execute("SELECT price FROM stock_prices WHERE name = ?", (stock_name,))
-        price: float = cursor.fetchone()[0]
-        total_value: float = price * quantity
-
-        user.money += total_value
+        row = cursor.fetchone()
+        if row is None:
+            return False, f"Stock `{stock_name}` does not exist."
+        price: float = row[0]
+        amounts = _trade_amounts(user, price, quantity)
+        if amounts is None:
+            return False, "Cannot credit this sale accurately."
+        total_value, balance = amounts
 
         cursor.execute(
             """
@@ -290,7 +341,9 @@ def sell_stock(
             """,
             (quantity, user_id, stock_name),
         )
-        conn.commit()
+        if cursor.rowcount != 1:
+            return False, "Could not update your holdings."
+        User.commit_balances(conn, {user: balance})
 
     return True, f"Sold **{quantity}x {stock_name}** for **${total_value:,.2f}**."
 
@@ -319,9 +372,10 @@ def liquidate_stock(
         stock currently has no holders.
 
     Raises:
-        ValueError: If the stock does not exist.
+        ValueError: If the stock or a holder is missing or settlement is inaccurate.
     """
-    with sqlite3.connect(db_path) as conn:
+    with sqlite3.connect(db_path, timeout=0) as conn:
+        conn.execute("BEGIN IMMEDIATE")
         cursor: sqlite3.Cursor = conn.cursor()
         cursor.execute("SELECT price FROM stock_prices WHERE name = ?", (stock_name,))
         row: tuple | None = cursor.fetchone()
@@ -330,22 +384,41 @@ def liquidate_stock(
             raise ValueError(msg)
         price: float = row[0]
 
+        # Load uncached holders in the same transaction. Never create a missing
+        # account on a second connection while holding the write lock.
         cursor.execute(
-            "SELECT user_id, quantity FROM user_stocks WHERE stock_name = ? AND quantity > 0",
+            """
+            SELECT s.quantity, u.* FROM user_stocks s
+            LEFT JOIN users u ON u.id = s.user_id
+            WHERE s.stock_name = ? AND s.quantity != 0
+            """,
             (stock_name,),
         )
-        holders: list[tuple[int, int]] = cursor.fetchall()
 
         settlements: list[tuple[int, int, float, float]] = []
-        for user_id, quantity in holders:
-            payout: float = price * quantity
-            # Every holder already has a User row from buying in via $buystock,
-            # so this always resolves the existing user rather than creating one.
-            user: User = User.create_if_not_exists(user_id=user_id, username="")
-            user.money += payout
-            settlements.append((user_id, quantity, price, payout))
+        balances: dict[User, float] = {}
+        for row in cursor:
+            quantity, user_id = row[:2]
+            if user_id is None:
+                raise ValueError("Cannot settle this stock because a holder is missing.")
+            if not _valid_quantity(quantity):
+                raise ValueError("Cannot settle an invalid share count.")
+            user = User.from_existing_row(row[1:])
+            amounts = _trade_amounts(user, price, quantity)
+            if amounts is None:
+                raise ValueError("Cannot settle this stock accurately.")
+            payout, balance = amounts
+            balances[user] = balance
+            settlements.append((user_id, quantity, price, float(payout)))
 
-        cursor.execute("DELETE FROM user_stocks WHERE stock_name = ?", (stock_name,))
-        conn.commit()
+        cursor.execute(
+            "DELETE FROM user_stocks WHERE stock_name = ? AND quantity != 0", (stock_name,),
+        )
+        if cursor.rowcount != len(settlements):
+            raise sqlite3.IntegrityError("Could not settle all holdings.")
+        cursor.execute(
+            "DELETE FROM user_stocks WHERE stock_name = ? AND quantity = 0", (stock_name,),
+        )
+        User.commit_balances(conn, balances)
 
     return settlements

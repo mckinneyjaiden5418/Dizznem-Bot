@@ -6,10 +6,12 @@ bot is being used.
 
 """
 
+import sqlite3
+
 from bot.bot import DizznemBot
 from discord import Color, Embed, Member
 from discord.ext import commands
-from log import logger  # noqa: F401
+from log import logger
 from user import User
 from utils.money.stocks import USERS_DB_PATH, liquidate_stock
 from utils.numbers import convert_money_str, format_number
@@ -220,14 +222,18 @@ class Admin(commands.Cog):
                 USERS_DB_PATH,
                 stock,
             )
-        except ValueError:
+        except ValueError as exc:
             await ctx.send(
                 embed=Embed(
                     title="Error",
                     color=Color.red(),
-                    description=f"`{stock}` is not a valid stock.",
+                    description=str(exc),
                 ),
             )
+            return
+        except sqlite3.Error:
+            logger.exception("Stock liquidation failed")
+            await ctx.send("Could not save the liquidation. Please try again.")
             return
 
         if not settlements:
