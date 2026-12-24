@@ -107,6 +107,14 @@ class User:
         return cls(*row)
 
     @classmethod
+    def from_existing_row(cls, row: tuple) -> Self:
+        """Reuse live state or cache a full users row already read in a transaction."""
+        user_id = row[0]
+        if user_id not in USER_CACHE:
+            USER_CACHE[user_id] = cls(*row)
+        return USER_CACHE[user_id]
+
+    @classmethod
     def create_if_not_exists(cls, user_id: int, username: str) -> "User":
         """Create a new user if they don't exist in the database.
 
@@ -136,23 +144,37 @@ class User:
     def save(self) -> None:
         """Save user's current state to database."""
         with sqlite3.connect(DB_PATH) as conn:
-            conn.execute(
+            User.commit_balances(conn, {self: self.money})
+
+    @staticmethod
+    def commit_balances(conn: sqlite3.Connection, balances: dict["User", float]) -> None:
+        """Commit user snapshots with pending changes such as stock trades.
+
+        Use the live cache for all fields. Publish new balances and clear dirty
+        flags only after the entire transaction succeeds.
+        """
+        for user, balance in balances.items():
+            cursor = conn.execute(
                 """
                 UPDATE users
                 SET name = ?, money = ?, prestige = ?, level = ?, message_count = ?
                 WHERE id = ?
                 """,
                 (
-                    self.name,
-                    self.money,
-                    self.prestige,
-                    self.level,
-                    self.message_count,
-                    self.id,
+                    user.name,
+                    balance,
+                    user.prestige,
+                    user.level,
+                    user.message_count,
+                    user.id,
                 ),
             )
-            conn.commit()
-        self.dirty = False
+            if cursor.rowcount != 1:
+                raise sqlite3.IntegrityError("Could not save user.")
+        conn.commit()
+        for user, balance in balances.items():
+            user.money = balance
+            user.dirty = False
 
     def level_up_if_able(self) -> bool:
         """Level up user if they have required message count.

@@ -1,9 +1,11 @@
 """Discord UI views for stock buy/sell interactions."""
 
+import sqlite3
 from collections.abc import Callable
 
 from discord import ButtonStyle, Color, Embed, Interaction, Message
 from discord.ui import Button, Modal, TextInput, View, button
+from log import logger
 
 
 class AmountModal(Modal, title="Enter Amount"):
@@ -119,7 +121,11 @@ class ConfirmView(View):
         self.stop()
         success: bool
         message: str
-        success, message = self.execute_fn(self.quantity)
+        try:
+            success, message = self.execute_fn(self.quantity)
+        except sqlite3.Error:
+            logger.exception("Stock trade failed")
+            success, message = False, "Could not save your trade. Please try again."
         color: Color = Color.green() if success else Color.red()
         embed: Embed = Embed(
             title=(

@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Stock purchases, sales and retirements now save balances and shares together. Failed trades leave both unchanged, and buy and sell orders require positive whole shares.
 - Money commands reject non-finite amounts. `$give` and `$transfer` leave both balances unchanged if the payment cannot be applied accurately.
 - The store now checks your current balance when you submit a quote, inspirational message or question of the day. Invalid quotes no longer cost you money.
 

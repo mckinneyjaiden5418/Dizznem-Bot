@@ -1,10 +1,17 @@
 """Tests for utils/money/stocks.py."""
 
 import sqlite3
+from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
-from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from bot.cogs.misc.admin import Admin
+from hypothesis import given
+from hypothesis import strategies as st
+from user import User, init_db
+from utils.money.stock_views import ConfirmView
 from utils.money.stocks import (
     DEFAULT_PRICES,
     STOCK_MAP,
@@ -18,9 +25,6 @@ from utils.money.stocks import (
     sell_stock,
 )
 
-if TYPE_CHECKING:
-    from user import User
-
 
 @pytest.fixture
 def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -30,20 +34,7 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr("user.DB_PATH", db_path)
     monkeypatch.setattr("user.USER_CACHE", {})
 
-    with sqlite3.connect(db_path) as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-                id INTEGER PRIMARY KEY,
-                name TEXT NOT NULL,
-                money REAL DEFAULT 0,
-                prestige INTEGER DEFAULT 0,
-                level INTEGER DEFAULT 0,
-                message_count INTEGER DEFAULT 0
-            )
-            """,
-        )
-
+    init_db()
     ensure_stocks_tables(db_path)
     return db_path
 
@@ -207,6 +198,271 @@ class TestSellStock:
         buy_stock(db, user_id, username, "Dizznem", 2)
         success, _msg = sell_stock(db, user_id, username, "Dizznem", 10)
         assert success is False
+
+
+class TestStockTransactions:
+    """Cash and holdings must settle together, including after a restart."""
+
+    @pytest.mark.parametrize("trade", [buy_stock, sell_stock])
+    @pytest.mark.parametrize("quantity", [0, -1, True, 1.5, 2**63])
+    def test_invalid_quantity(
+        self, funded_user: tuple, trade: Callable, quantity: int | float,
+    ) -> None:
+        """Even direct calls must reject nonpositive, fractional or oversized orders."""
+        db, uid, name = funded_user
+        user = User.create_if_not_exists(uid, name)
+        assert buy_stock(db, uid, name, "Dizznem", 2)[0]
+        before = user.money, user.dirty, get_user_stocks(db, uid)
+
+        assert not trade(db, uid, name, "Dizznem", quantity)[0]
+        assert (user.money, user.dirty, get_user_stocks(db, uid)) == before
+
+    def test_accumulated_shares_cannot_overflow(self, funded_user: tuple) -> None:
+        db, uid, name = funded_user
+        user = User.create_if_not_exists(uid, name)
+        with sqlite3.connect(db) as conn:
+            conn.execute("INSERT INTO user_stocks VALUES (?, 'Karma', ?)", (uid, 2**63 - 1))
+        assert not buy_stock(db, uid, name, "Karma", 1)[0]
+        assert get_user_stocks(db, uid)[0][1] == 2**63 - 1
+        assert user.money == 100_000 and not user.dirty
+
+    @pytest.mark.parametrize("shares", [-1, 1.5])
+    def test_invalid_holding_cannot_be_traded(self, funded_user: tuple, shares: float) -> None:
+        db, uid, name = funded_user
+        user = User.create_if_not_exists(uid, name)
+        with sqlite3.connect(db) as conn:
+            conn.execute("INSERT INTO user_stocks VALUES (?, 'Karma', ?)", (uid, shares))
+        assert not buy_stock(db, uid, name, "Karma", 1)[0]
+        assert not sell_stock(db, uid, name, "Karma", 1)[0]
+        with pytest.raises(ValueError, match="share count"):
+            liquidate_stock(db, "Karma")
+        with sqlite3.connect(db) as conn:
+            assert conn.execute("SELECT quantity FROM user_stocks").fetchall() == [(shares,)]
+        assert user.money == 100_000 and not user.dirty
+
+    @pytest.mark.parametrize(
+        ("price", "cash", "shares"),
+        [(5, 5 * 2**53, 2**53 + 1), (1e-7, 2**32, 42_949_672_960_000_001)],
+    )
+    def test_rounded_share_count_cannot_grant_a_free_share(
+        self, funded_user: tuple, price: float, cash: int, shares: int,
+    ) -> None:
+        db, uid, name = funded_user
+        user = User.create_if_not_exists(uid, name)
+        with sqlite3.connect(db) as conn:
+            conn.execute("UPDATE stock_prices SET price = ? WHERE name = 'Karma'", (price,))
+        user.money = float(cash)
+        assert not buy_stock(db, uid, name, "Karma", shares)[0]
+        assert user.money == cash
+        assert get_user_stocks(db, uid) == []
+
+    def test_exact_funds_at_large_balance(self, funded_user: tuple) -> None:
+        db, uid, name = funded_user
+        user = User.create_if_not_exists(uid, name)
+        shares = 2**58
+        user.money = float(5 * shares)
+        assert buy_stock(db, uid, name, "Karma", shares)[0]
+        assert user.money == User.from_db(uid).money == 0
+        assert get_user_stocks(db, uid) == [("Karma", shares, 5 * shares)]
+
+    def test_retirement_removes_sold_out_rows(self, funded_user: tuple) -> None:
+        db, uid, name = funded_user
+        assert buy_stock(db, uid, name, "Karma", 1)[0]
+        assert sell_stock(db, uid, name, "Karma", 1)[0]
+        assert liquidate_stock(db, "Karma") == []
+        with sqlite3.connect(db) as conn:
+            assert not conn.execute("SELECT * FROM user_stocks").fetchall()
+
+    @pytest.mark.parametrize("shares", [2**53 + 1, 200_000_000_000_000])
+    def test_large_payout_preserves_shares_and_existing_cent(
+        self, funded_user: tuple, shares: int,
+    ) -> None:
+        db, uid, name = funded_user
+        user = User.create_if_not_exists(uid, name)
+        user.money = 0.01
+        with sqlite3.connect(db) as conn:
+            conn.execute("INSERT INTO user_stocks VALUES (?, 'Karma', ?)", (uid, shares))
+        assert not sell_stock(db, uid, name, "Karma", shares)[0]
+        with pytest.raises(ValueError, match="accurately"):
+            liquidate_stock(db, "Karma")
+        assert user.money == 0.01 and user.dirty
+        assert get_user_stocks(db, uid)[0][1] == shares
+
+    @pytest.mark.parametrize("holders", [1, 100])
+    def test_cold_liquidation_uses_one_connection(self, db: Path, holders: int) -> None:
+        """Settle uncached holders without opening a connection for each account."""
+        with sqlite3.connect(db) as conn:
+            conn.executemany(
+                "INSERT INTO users (id, name) VALUES (?, 'holder')", [(i,) for i in range(holders)],
+            )
+            conn.execute("INSERT INTO user_stocks SELECT id, 'Karma', 2 FROM users")
+        with patch("sqlite3.connect", wraps=sqlite3.connect) as connect:
+            assert len(liquidate_stock(db, "Karma")) == holders
+            assert connect.call_count == 1
+        with sqlite3.connect(db) as conn:
+            rows = conn.execute("SELECT COUNT(*) FROM users WHERE money = 10").fetchone()
+            assert rows == (holders,)
+            assert not conn.execute("SELECT * FROM user_stocks").fetchall()
+
+    def test_missing_holder_aborts_without_creating_account(self, funded_user: tuple) -> None:
+        db, uid, name = funded_user
+        user = User.create_if_not_exists(uid, name)
+        with sqlite3.connect(db) as conn:
+            conn.executemany(
+                "INSERT INTO user_stocks VALUES (?, 'Karma', 1)", [(uid,), (uid + 1,)],
+            )
+        with pytest.raises(ValueError, match="missing"):
+            liquidate_stock(db, "Karma")
+        assert User.from_db(uid + 1) is None
+        assert user.money == 100_000 and not user.dirty
+        for holder in (uid, uid + 1):
+            assert get_user_stocks(db, holder) == [("Karma", 1, 5)]
+
+    async def test_commit_blocked_by_reader(self, funded_user: tuple) -> None:
+        """A lock at commit rolls back the trade and gives the buyer a retry message."""
+        db, uid, name = funded_user
+        user = User.create_if_not_exists(uid, name)
+        user.money = 50
+        user.message_count += 1
+        view = ConfirmView(
+            "Buy", "Karma", 1, 5, lambda qty: buy_stock(db, uid, name, "Karma", qty),
+        )
+        interaction = Mock(response=AsyncMock())
+        with closing(sqlite3.connect(db)) as reader:
+            reader.execute("BEGIN")
+            reader.execute("SELECT * FROM users").fetchall()
+            await view.confirm.callback(interaction)
+        response = interaction.response.edit_message.await_args.kwargs
+        assert "try again" in response["embed"].description
+        assert get_user_stocks(db, uid) == []
+        assert user.money == 50 and user.dirty
+        assert User.from_db(uid).money == 100_000
+        assert buy_stock(db, uid, name, "Karma", 1)[0]
+        saved = User.from_db(uid)
+        assert saved.money == user.money == 45
+        assert saved.message_count == 1 and not user.dirty
+
+    async def test_retirement_reports_database_failure(self, funded_user: tuple) -> None:
+        db, uid, name = funded_user
+        assert buy_stock(db, uid, name, "Karma", 1)[0]
+        ctx = Mock(author=Mock(id=uid), send=AsyncMock())
+        with patch("bot.cogs.misc.admin.USERS_DB_PATH", db), sqlite3.connect(db) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            await Admin.retire_stock.callback(Admin(Mock(admin_id=uid)), ctx, "Karma")
+        assert "try again" in ctx.send.await_args.args[0]
+        assert get_user_stocks(db, uid) == [("Karma", 1, 5)]
+
+    @pytest.mark.parametrize("price", [0, -1, float("inf"), 1e-20])
+    def test_invalid_or_unrepresentable_trade(self, funded_user: tuple, price: float) -> None:
+        db, uid, name = funded_user
+        user = User.create_if_not_exists(uid, name)
+        assert buy_stock(db, uid, name, "Karma", 1)[0]
+        with sqlite3.connect(db) as conn:
+            conn.execute("UPDATE stock_prices SET price = ? WHERE name = 'Karma'", (price,))
+        assert not buy_stock(db, uid, name, "Karma", 1)[0]
+        assert not sell_stock(db, uid, name, "Karma", 1)[0]
+        with pytest.raises(ValueError, match="accurately"):
+            liquidate_stock(db, "Karma")
+        assert user.money == User.from_db(uid).money == 99_995
+        assert get_user_stocks(db, uid) == [("Karma", 1, price)]
+
+    @pytest.mark.parametrize("operation", ["buy", "sell", "liquidate"])
+    def test_failed_write_preserves_state_and_retry(self, db: Path, operation: str) -> None:
+        """Abort a real SQLite write with both clean and unsaved accounts."""
+        alice = User.create_if_not_exists(1, "alice")
+        bob = User.create_if_not_exists(2, "bob")
+        for user in (alice, bob):
+            user.money = 100
+            user.save()
+            assert buy_stock(db, user.id, user.name, "Dizznem", 2)[0]
+            user.save()
+        bob.money += 5
+
+        statement = {"buy": "INSERT", "sell": "UPDATE", "liquidate": "DELETE"}[operation]
+        with sqlite3.connect(db) as conn:
+            conn.execute(f"""
+                CREATE TRIGGER fail_trade BEFORE {statement} ON user_stocks
+                BEGIN SELECT RAISE(ABORT, 'write failed'); END
+            """)
+
+        def execute() -> None:
+            if operation == "liquidate":
+                liquidate_stock(db, "Dizznem")
+            else:
+                trade = buy_stock if operation == "buy" else sell_stock
+                assert trade(db, alice.id, alice.name, "Dizznem", 1)[0]
+
+        with pytest.raises(sqlite3.IntegrityError, match="write failed"):
+            execute()
+        assert (alice.money, alice.dirty) == (80, False)
+        assert (bob.money, bob.dirty) == (85, True)
+        for user in (alice, bob):
+            assert User.from_db(user.id).money == 80
+            assert get_user_stocks(db, user.id) == [("Dizznem", 2, 20)]
+
+        with sqlite3.connect(db) as conn:
+            conn.execute("DROP TRIGGER fail_trade")
+        execute()
+        shares = {"buy": 3, "sell": 1, "liquidate": 0}[operation]
+        assert alice.money == User.from_db(alice.id).money == 100 - 10 * shares
+        assert get_user_stocks(db, alice.id) == (
+            [("Dizznem", shares, shares * 10)] if shares else []
+        )
+        if operation == "liquidate":
+            assert bob.money == User.from_db(bob.id).money == 105
+            assert get_user_stocks(db, bob.id) == []
+
+    def test_late_liquidation_failure_rolls_back_every_holder(self, db: Path) -> None:
+        for uid in (1, 2):
+            user = User.create_if_not_exists(uid, str(uid))
+            user.money = 100
+            assert buy_stock(db, uid, user.name, "Dizznem", 1)[0]
+        with sqlite3.connect(db) as conn:
+            conn.execute("""
+                CREATE TRIGGER fail_payout BEFORE UPDATE OF money ON users
+                WHEN (SELECT COUNT(*) FROM users WHERE money = 100) = 1
+                BEGIN SELECT RAISE(ABORT, 'second payout'); END
+            """)
+        with pytest.raises(sqlite3.IntegrityError, match="second payout"):
+            liquidate_stock(db, "Dizznem")
+        for uid in (1, 2):
+            assert User.create_if_not_exists(uid, "").money == User.from_db(uid).money == 90
+            assert get_user_stocks(db, uid) == [("Dizznem", 1, 10)]
+
+    @given(
+        cents=st.integers(1, 100_000),
+        shares=st.integers(1, 10_000),
+    )
+    def test_fixed_price_round_trip(self, cents: int, shares: int) -> None:
+        """Rejected trades preserve state and selling at the buy price restores cash."""
+        db = Path(":memory:")
+        with (
+            closing(sqlite3.connect(":memory:")) as conn,
+            patch("sqlite3.connect", return_value=conn),
+            patch("user.DB_PATH", db),
+            patch("user.USER_CACHE", {}),
+        ):
+            init_db()
+            ensure_stocks_tables(db)
+            with conn:
+                conn.execute(
+                    "UPDATE stock_prices SET price = ? WHERE name = 'Karma'", (cents / 100,),
+                )
+            user = User.create_if_not_exists(1, "alice")
+            start = (cents * shares + 1) / 100
+            user.money = start
+            assert buy_stock(db, 1, "alice", "Karma", shares)[0]
+            assert user.money == pytest.approx(0.01, abs=1e-8)
+            assert not sell_stock(db, 1, "alice", "Karma", shares + 1)[0]
+            assert not buy_stock(db, 1, "alice", "Karma", 2)[0]
+            assert user.money == pytest.approx(0.01, abs=1e-8)
+            [(name, held, value)] = get_user_stocks(db, 1)
+            assert (name, held) == ("Karma", shares)
+            assert value == pytest.approx(cents * shares / 100, abs=1e-8)
+            assert sell_stock(db, 1, "alice", "Karma", shares)[0]
+            assert user.money == pytest.approx(start, abs=1e-8)
+            assert User.from_db(1).money == pytest.approx(start, abs=1e-8)
+            assert get_user_stocks(db, 1) == []
 
 
 class TestGetUserStocks:
