@@ -178,15 +178,21 @@ class StoreView(View):
         user: User = User.create_if_not_exists(user_id=self.user_id, username="")
         return user.money >= cost
 
-    async def _deduct(self, cost: float) -> None:
-        """Deduct cost from the user's live balance.
+    async def _deduct(self, cost: float) -> bool:
+        """Charge the live balance without yielding between the check and debit.
 
         Args:
             cost (float): Amount to deduct.
+
+        Returns:
+            bool: True if the purchase was charged.
         """
         user: User = User.create_if_not_exists(user_id=self.user_id, username="")
-        user.money -= cost
-        self.balance = user.money
+        if user.money >= cost:
+            user.money -= cost
+            self.balance = user.money
+            return True
+        return False
 
     async def _insufficient_funds(self, interaction: Interaction) -> None:
         """Send insufficient funds message.
@@ -212,11 +218,10 @@ class StoreView(View):
             _ (Button): Unused button reference.
         """
         cost: float = 10_000
-        if not self._check_balance(cost):
+        if not await self._deduct(cost):
             await self._insufficient_funds(interaction)
             return
 
-        await self._deduct(cost)
         ping_count: int = (self.prestige + 1) * 5
         await interaction.response.send_message(
             embed=Embed(
@@ -239,11 +244,10 @@ class StoreView(View):
             _ (Button): Unused button reference.
         """
         cost: float = 50_000
-        if not self._check_balance(cost):
+        if not await self._deduct(cost):
             await self._insufficient_funds(interaction)
             return
 
-        await self._deduct(cost)
         await interaction.response.send_message(
             embed=Embed(
                 title="✨ Purchase Successful",
@@ -269,7 +273,6 @@ class StoreView(View):
             return
 
         async def on_submit(inter: Interaction, text: str) -> None:
-            await self._deduct(cost)
             is_valid: bool
             error: str
             is_valid, error = validate_quote(text)
@@ -282,6 +285,10 @@ class StoreView(View):
                     ),
                     ephemeral=True,
                 )
+                return
+
+            if not await self._deduct(cost):
+                await self._insufficient_funds(inter)
                 return
 
             add_quote(INSPIRATION_DB_PATH, text)
@@ -305,11 +312,10 @@ class StoreView(View):
             _ (Button): Unused button reference.
         """
         cost: float = 500_000
-        if not self._check_balance(cost):
+        if not await self._deduct(cost):
             await self._insufficient_funds(interaction)
             return
 
-        await self._deduct(cost)
         await interaction.response.send_message(
             embed=Embed(
                 title="🎥 Purchase Successful",
@@ -344,7 +350,10 @@ class StoreView(View):
                     ephemeral=True,
                 )
                 return
-            await self._deduct(cost)
+            if not await self._deduct(cost):
+                await self._insufficient_funds(inter)
+                return
+
             await channel.send(
                 embed=Embed(
                     title="✨ Inspirational Message",
@@ -386,7 +395,10 @@ class StoreView(View):
                     ephemeral=True,
                 )
                 return
-            await self._deduct(cost)
+            if not await self._deduct(cost):
+                await self._insufficient_funds(inter)
+                return
+
             await channel.send(
                 embed=Embed(
                     title="❓ Question of the Day",

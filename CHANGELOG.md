@@ -1,5 +1,11 @@
 # Dizznem Bot Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- The store now checks your current balance when you submit a quote, inspirational message or question of the day. Invalid quotes no longer cost you money.
+
 ## [2.3.2] - 2026-11-06
 
 ### Changed
