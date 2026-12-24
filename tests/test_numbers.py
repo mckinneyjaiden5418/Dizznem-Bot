@@ -1,6 +1,10 @@
 """Tests for utils/numbers.py."""
 
+import math
+
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from utils.numbers import convert_money_str, format_duration, format_number
 
 
@@ -61,11 +65,29 @@ class TestConvertMoneyStr:
 
     def test_int_passthrough(self) -> None:
         """Test that integers are passed through correctly."""
-        assert convert_money_str(500) == 500  # type: ignore[arg-type]  # noqa: PLR2004
+        assert convert_money_str(500) == 500
 
     def test_float_passthrough(self) -> None:
         """Test that floats are passed through correctly."""
-        assert convert_money_str(3.14) == 3.14  # type: ignore[arg-type]  # noqa: PLR2004
+        assert convert_money_str(3.14) == 3.14
+
+    @pytest.mark.parametrize(
+        "amount",
+        [
+            "NaN", " $nAn ", "inf", "-Infinity", "1e999", math.nan, math.inf, -math.inf,
+            pytest.param(10**400, id="overflowing-integer"),
+        ],
+    )
+    def test_rejects_non_finite_amounts(self, amount: str | int | float) -> None:
+        """Reject non-finite input and numeric overflow."""
+        with pytest.raises(ValueError):
+            convert_money_str(amount)
+
+    @given(cents=st.integers(-1_000_000_000, 1_000_000_000))
+    def test_currency_round_trip(self, cents: int) -> None:
+        """Formatting and parsing signed cent amounts preserves their value."""
+        amount = cents / 100
+        assert convert_money_str(f"${format_number(amount)}") == amount
 
     def test_invalid_string_raises(self) -> None:
         """Test that invalid strings raise a ValueError."""
