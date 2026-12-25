@@ -1,7 +1,9 @@
 """Discord UI views for the store."""
 
+import math
 import sqlite3
 from collections.abc import Awaitable, Callable
+from contextlib import closing
 
 from discord import (
     ButtonStyle,
@@ -14,10 +16,70 @@ from discord import (
 )
 from discord.ext.commands import Bot
 from discord.ui import Button, Modal, TextInput, View, button
-from user import User
+from log import logger
+from user import USER_WRITE_LOCK, User
 from utils.misc.inspiration import INSPIRATION_DB_PATH, add_quote, validate_quote
 from utils.money.stocks import USERS_DB_PATH
 from utils.numbers import format_number
+
+GALAXY_COST = 50_000_000
+GALAXY_PRICE = f"${format_number(GALAXY_COST)}"
+
+
+def buy_galaxy(buyer: User) -> str:
+    """Commit ownership and the live balance together under USER_WRITE_LOCK."""
+    with closing(sqlite3.connect(USERS_DB_PATH, timeout=0)) as conn, conn:
+        added = conn.execute(
+            "INSERT INTO profile_unlocks (user_id, theme) VALUES (?, 'Galaxy') "
+            "ON CONFLICT(user_id, theme) DO NOTHING",
+            (buyer.id,),
+        )
+        if not added.rowcount:
+            return "You already own Galaxy. Equip it in `/profile`."
+        balance = buyer.money - GALAXY_COST
+        if balance < 0 or not math.isfinite(balance) or buyer.money - balance != GALAXY_COST:
+            conn.rollback()
+            return f"Could not charge {GALAXY_PRICE}. Check your balance."
+        User.commit_balances(conn, {buyer: balance})
+    return f"🌌 Galaxy unlocked! Equip it in `/profile`. Balance: ${format_number(balance)}."
+
+
+class GalaxyConfirmView(View):
+    """Confirm a permanent Galaxy unlock for the store owner."""
+
+    def __init__(self, user_id: int) -> None:
+        super().__init__(timeout=30)
+        self.user_id = user_id
+
+    async def interaction_check(self, interaction: Interaction) -> bool:
+        if interaction.user.id == self.user_id:
+            return True
+        await interaction.response.send_message("This isn't your purchase.", ephemeral=True)
+        return False
+
+    @button(label="Buy Galaxy", style=ButtonStyle.green)
+    async def confirm(self, interaction: Interaction, _: Button) -> None:
+        if self.is_finished():
+            await interaction.response.send_message("This confirmation expired.", ephemeral=True)
+            return
+        self.stop()
+        await interaction.response.defer()
+        try:
+            async with USER_WRITE_LOCK:
+                buyer = User.create_if_not_exists(self.user_id, interaction.user.name)
+                result = buy_galaxy(buyer)
+        except sqlite3.Error:
+            logger.exception("Galaxy purchase failed")
+            result = "Could not save your purchase. Try again."
+        await interaction.edit_original_response(content=result, view=None)
+
+    @button(label="Cancel", style=ButtonStyle.grey)
+    async def cancel(self, interaction: Interaction, _: Button) -> None:
+        if self.is_finished():
+            await interaction.response.defer()
+            return
+        self.stop()
+        await interaction.response.edit_message(content="Purchase cancelled.", view=None)
 
 
 class TextModal(Modal):
@@ -160,8 +222,14 @@ class StoreView(View):
             inline=False,
         )
         embed.add_field(
+            name="🌌 Galaxy profile theme",
+            value=f"**{GALAXY_PRICE}** — Permanent, even after prestige. Equip in `/profile`.",
+            inline=False,
+        )
+        embed.add_field(
             name="⭐ PRESTIGE",
-            value=f"**${format_number(prestige_cost)}** — ⚠️ Resets all your money and stocks!",
+            value=f"**${format_number(prestige_cost)}** — ⚠️ Resets all your money and stocks! "
+            "Prestige 1 unlocks the Royal Gold profile theme.",
             inline=False,
         )
         return embed
@@ -417,7 +485,16 @@ class StoreView(View):
         modal = TextModal(title="Send Question of the Day", on_submit_fn=on_submit)
         await interaction.response.send_modal(modal)
 
-    @button(label="⭐ PRESTIGE ($100,000,000)", style=ButtonStyle.red, row=3)
+    @button(label=f"🌌 Galaxy ({GALAXY_PRICE})", style=ButtonStyle.blurple, row=3)
+    async def galaxy(self, interaction: Interaction, _: Button) -> None:
+        """Require explicit confirmation before charging for Galaxy."""
+        await interaction.response.send_message(
+            f"Buy the Galaxy profile theme permanently for **{GALAXY_PRICE}**?",
+            view=GalaxyConfirmView(self.user_id),
+            ephemeral=True,
+        )
+
+    @button(label="⭐ PRESTIGE ($100,000,000)", style=ButtonStyle.red, row=4)
     async def prestige_button(  # pyright: ignore[reportRedeclaration]
         self,
         interaction: Interaction,
