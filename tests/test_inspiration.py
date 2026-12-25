@@ -4,6 +4,8 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 from utils.misc.inspiration import (
     DEFAULT_QUOTES,
     add_quote,
@@ -73,6 +75,31 @@ class TestAddQuote:
 
 class TestValidateQuote:
     """Tests for validate_quote."""
+
+    @given(
+        letters=st.integers(1, 300),
+        symbols=st.integers(1, 200),
+        breaks=st.integers(0, 5),
+        padding=st.text(alphabet=" \t\n\r\u2003", max_size=10),
+    )
+    @example(letters=4, symbols=3, breaks=3, padding="\n ")
+    @example(letters=3, symbols=7, breaks=0, padding="")
+    @example(letters=120, symbols=180, breaks=0, padding="\t")
+    @example(letters=300, symbols=1, breaks=0, padding="")
+    @example(letters=8, symbols=1, breaks=0, padding="  ")
+    @example(letters=10, symbols=1, breaks=4, padding="")
+    def test_quote_boundaries_ignore_outer_whitespace(
+        self, letters: int, symbols: int, breaks: int, padding: str,
+    ) -> None:
+        """Vary length, internal newlines and the 40% Unicode letter threshold."""
+        text = "é" * letters + "\n" * breaks + "!" * symbols
+        length = letters + breaks + symbols
+        readable = 5 * letters >= 2 * length
+        expected = 10 <= length <= 300 and breaks <= 3 and readable
+        valid, message = validate_quote(text)
+        assert valid is expected
+        assert (message == "") is expected
+        assert validate_quote(padding + text + padding) == (valid, message)
 
     def test_valid_quote_passes(self) -> None:
         """Test that a valid quote passes validation."""
