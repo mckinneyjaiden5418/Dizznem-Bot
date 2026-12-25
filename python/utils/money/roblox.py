@@ -59,6 +59,7 @@ class GameCache(TypedDict):
 
 
 _cache: dict[str, GameCache] = {}
+_refreshes: dict[str, asyncio.Task[None]] = {}
 
 
 def set_cache(game: str, entry: GameCache) -> None:
@@ -221,8 +222,24 @@ async def ensure_cache(game: str) -> None:
         game (str): "aba" or "rogue".
     """
     cached: GameCache | None = _cache.get(game)
-    if cached is None or datetime.now(tz=UTC) - cached["cached_at"] > CACHE_TTL:
-        await asyncio.to_thread(populate_cache_blocking, game)
+    if cached is not None and datetime.now(tz=UTC) - cached["cached_at"] <= CACHE_TTL:
+        return
+
+    def finish(task: asyncio.Task[None]) -> None:
+        if _refreshes.get(game) is task:
+            del _refreshes[game]
+        if not task.cancelled():
+            task.exception()  # Retrieve failures even if every caller cancelled.
+
+    # Register the task before yielding so other requests for this game join it.
+    refresh = _refreshes.get(game)
+    if refresh is None or refresh.done():
+        refresh = asyncio.create_task(asyncio.to_thread(populate_cache_blocking, game))
+        _refreshes[game] = refresh
+        refresh.add_done_callback(finish)
+
+    # A cancelled command must not cancel the shared worker.
+    await asyncio.shield(refresh)
 
 
 def resolve_image_blocking(wiki_base: str, entry: CharacterEntry) -> str | None:

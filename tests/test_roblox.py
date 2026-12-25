@@ -1,10 +1,13 @@
 """Tests for utils/money/roblox.py."""
 
+import asyncio
+import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock, patch
 
 import pytest
+import requests
 import utils.money.roblox as roblox_util
 from utils.money.roblox import (
     CACHE_TTL,
@@ -13,6 +16,7 @@ from utils.money.roblox import (
     build_entries,
     check_answer,
     clear_cache,
+    ensure_cache,
     fetch_category_members,
     fetch_image_url,
     get_cache,
@@ -402,6 +406,105 @@ class TestPopulateCacheBlocking:
         cached: GameCache | None = get_cache("aba")
         assert cached is not None
         assert before <= cached["cached_at"] <= after
+
+
+class TestConcurrentRefresh:
+    """Hold the first wiki response until competing requests are waiting."""
+
+    @pytest.fixture
+    async def wiki(self, monkeypatch: pytest.MonkeyPatch):
+        loop = asyncio.get_running_loop()
+        loop_thread = threading.get_ident()
+        started = asyncio.Event()
+        release = threading.Event()
+
+        def fetch(base: str, category: str) -> list[str]:
+            assert threading.get_ident() != loop_thread
+            if category == "Characters":
+                loop.call_soon_threadsafe(started.set)
+                assert release.wait(timeout=5), "ABA refresh was never released"
+            return ["New"]
+
+        members = Mock(side_effect=fetch)
+        monkeypatch.setattr(roblox_util, "fetch_category_members", members)
+        try:
+            yield started, release, members
+        finally:
+            release.set()
+
+    @pytest.mark.parametrize("size", [8, 100])
+    @pytest.mark.parametrize("expired", [False, True], ids=["missing", "expired"])
+    async def test_one_population_per_game(self, wiki, size: int, expired: bool) -> None:
+        started, release, members = wiki
+        if expired:
+            stale = datetime.now(tz=UTC) - CACHE_TTL - timedelta(seconds=1)
+            set_cache("aba", GameCache(data={"character": []}, cached_at=stale))
+
+        async def read_cache() -> None:
+            await ensure_cache("aba")
+            cached = get_cache("aba")
+            assert cached is not None
+            assert cached["data"]["character"] == [make_entry("New")]
+
+        async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+            for _ in range(size):
+                tasks.create_task(read_cache())
+            await started.wait()
+            release.set()
+
+        await read_cache()
+        assert members.call_count == 1
+
+    async def test_other_game_can_refresh_while_aba_is_waiting(self, wiki) -> None:
+        started, release, _ = wiki
+        async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+            tasks.create_task(ensure_cache("aba"))
+            await started.wait()
+            await ensure_cache("rogue")
+            assert get_cache("aba") is None
+            cached = get_cache("rogue")
+            assert cached is not None
+            assert set(cached["data"]) == {"race", "artifact", "creature"}
+            release.set()
+
+    async def test_cancelled_caller_leaves_refresh_available(self, wiki) -> None:
+        started, release, members = wiki
+        async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+            first = tasks.create_task(ensure_cache("aba"))
+            await started.wait()
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            loop = asyncio.get_running_loop()
+            loop.call_soon(release.set)
+            await ensure_cache("aba")
+        assert members.call_count == 1
+        assert get_cache("aba") is not None
+
+    async def test_failed_refresh_is_shared_then_retried(self, wiki) -> None:
+        started, release, members = wiki
+        fetch = members.side_effect
+
+        def fail(base: str, category: str) -> None:
+            fetch(base, category)
+            raise requests.Timeout("Wiki unavailable")
+
+        members.side_effect = fail
+        async with asyncio.timeout(5):
+            callers = asyncio.gather(
+                *(ensure_cache("aba") for _ in range(8)), return_exceptions=True,
+            )
+            await started.wait()
+            release.set()
+            errors = await callers
+        assert all(isinstance(error, requests.Timeout) for error in errors)
+        assert members.call_count == 1
+        assert get_cache("aba") is None
+
+        members.side_effect = fetch
+        await ensure_cache("aba")
+        assert members.call_count == 2
+        assert get_cache("aba") is not None
 
 
 class TestQuestion:
