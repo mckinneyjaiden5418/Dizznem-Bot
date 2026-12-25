@@ -15,6 +15,7 @@ from discord import Forbidden
 from PIL import Image
 from utils.misc import profile_views
 from utils.misc.profile_card import ProfileCard
+from utils.money import store_views
 from utils.money.stock_views import ConfirmView
 from utils.money.stocks import ensure_stocks_tables
 
@@ -24,6 +25,7 @@ def profile(users_db: Path, monkeypatch: pytest.MonkeyPatch):
     """Use the real command, database and renderer with a local avatar."""
     ensure_stocks_tables(users_db)
     monkeypatch.setattr(user_info, "USERS_DB_PATH", users_db)
+    monkeypatch.setattr(store_views, "USERS_DB_PATH", users_db)
     avatar = BytesIO()
     Image.new("RGB", (64, 64), "teal").save(avatar, "PNG")
     ctx = Mock(interaction=None, send=AsyncMock(), defer=AsyncMock())
@@ -90,7 +92,7 @@ async def test_all_colors_persist_and_reuse_avatar(profile, users_db, monkeypatc
             assert image.format == "PNG"
             assert image.getpixel((176, 171)) == (0, 128, 128)
             images.add(image.tobytes())
-        assert profile_views.get_profile_color(users_db, 42) == color
+        assert profile_views.get_profile_options(users_db, 42, 0)[0] == color
         assert [o.value for o in menu.options if o.default] == [color]
         if color == "Graphite":
             assert file.fp.getvalue() == original.fp.getvalue()
@@ -115,7 +117,7 @@ async def test_owner_only_and_viewing_another_member(profile, users_db, autosave
     other = await show(owner)
     assert "view" not in other
     assert "Balance $1,234.56" in other["file"].description
-    assert profile_views.get_profile_color(users_db, 99) == "Graphite"
+    assert profile_views.get_profile_options(users_db, 99, 0)[0] == "Graphite"
     ctx.author = owner
     own = await show()
     assert own["file"].fp.getvalue() == other["file"].fp.getvalue()
@@ -134,7 +136,7 @@ async def test_invalid_and_failed_choices_preserve_color(profile, users_db):
         failed = await choose(view, "Blue")
     failed.edit_original_response.assert_not_awaited()
     failed.followup.send.assert_awaited_once()
-    assert profile_views.get_profile_color(users_db, 42) == "Red"
+    assert profile_views.get_profile_options(users_db, 42, 0)[0] == "Red"
     assert [o.value for o in view.choose_color.options if o.default] == ["Red"]
 
 
@@ -166,7 +168,7 @@ async def test_delayed_acknowledgement_cannot_overwrite_newer_color(profile, use
     release.set()
     await pending
     first.edit_original_response.assert_not_awaited()
-    assert profile_views.get_profile_color(users_db, 42) == "Blue"
+    assert profile_views.get_profile_options(users_db, 42, 0)[0] == "Blue"
 
 
 async def test_card_stats_with_long_names_and_large_amounts(profile, users_db):
@@ -195,6 +197,50 @@ async def test_unsupported_name_uses_handle_and_preserves_alt_text(profile):
     expected = (await show())["file"]
     assert "猫🎄" in actual.description
     assert actual.fp.getvalue() == expected.fp.getvalue()
+
+
+async def test_themes_require_unlock_and_survive_prestige(
+    profile, users_db, autosave_once
+):
+    _, show = profile
+    first = await show()
+    account = user.USER_CACHE[42]
+    for locked in ("Royal Gold", "Galaxy"):
+        forged = await choose(first["view"], locked)
+        forged.edit_original_response.assert_not_awaited()
+        assert profile_views.get_profile_options(users_db, 42, 0)[0] == "Graphite"
+
+    account.money = 150_000_000
+    store_views.buy_galaxy(account)
+    galaxy_view = (await show())["view"]
+    assert [o.value for o in galaxy_view.choose_color.options][8:] == ["Galaxy"]
+    galaxy = await choose(galaxy_view, "Galaxy")
+    galaxy_file = galaxy.edit_original_response.await_args.kwargs["attachments"][0]
+    assert galaxy_file.fp.getvalue() == (await show())["file"].fp.getvalue()
+    prestige = store_views.PrestigeConfirmView(42, Mock(), 100_000_000)
+    await prestige.confirm.callback(AsyncMock())
+    await autosave_once()
+    user.USER_CACHE.clear()
+    after = await show()
+    menu = after["view"].choose_color
+    assert [o.value for o in menu.options][8:] == ["Royal Gold", "Galaxy"]
+    assert [o.value for o in menu.options if o.default] == ["Galaxy"]
+    royal = await choose(after["view"], "Royal Gold")
+    royal_file = royal.edit_original_response.await_args.kwargs["attachments"][0]
+    assert royal_file.fp.getvalue() == (await show())["file"].fp.getvalue()
+    assert "Prestige 1" in royal_file.description
+    assert "Balance $0" in royal_file.description
+
+    # The scenery must actually change outside the text, avatar and progress bar.
+    def scenery(file):
+        return Image.open(file.fp).crop((700, 10, 930, 48)).tobytes()
+
+    assert (
+        len({scenery(first["file"]), scenery(after["file"]), scenery(royal_file)}) == 3
+    )
+    assert "Galaxy" not in profile_views.get_profile_options(users_db, 99, 5)[1]
+    await choose(after["view"], "Green")
+    assert profile_views.get_profile_options(users_db, 42, 1)[0] == "Green"
 
 
 async def test_trade_waits_for_profile_snapshot(profile, monkeypatch):

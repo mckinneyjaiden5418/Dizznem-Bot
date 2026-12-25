@@ -5,6 +5,7 @@
 ### Added
 
 - `$profile` and `/profile` now show a profile card. Choose from eight free colors on your own card and the bot remembers your choice.
+- Prestige 1 unlocks Royal Gold. Buy Galaxy once for $50,000,000 in `$store` and keep it through prestige resets. Equip either theme from your profile dropdown.
 - `$nationalday` and `/nationalday` list today's national days and major U.S. holidays using Eastern Time.
 
 ### Fixed

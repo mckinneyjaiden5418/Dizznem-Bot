@@ -1,5 +1,7 @@
 """Tests for utils/money/store_views.py."""
 
+import asyncio
+import sqlite3
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -8,7 +10,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 from user import User
 from utils.money.stocks import ensure_stocks_tables
-from utils.money.store_views import PrestigeConfirmView, StoreView
+from utils.money.store_views import GalaxyConfirmView, PrestigeConfirmView, StoreView
 
 
 @pytest.fixture
@@ -20,6 +22,64 @@ def db(users_db: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     )
     ensure_stocks_tables(users_db)
     return users_db
+
+
+def owns_galaxy(db: Path) -> bool:
+    with sqlite3.connect(db) as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM profile_unlocks WHERE user_id = 1 AND theme = 'Galaxy'"
+        ).fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("balance", [50_000_000, 50_000_000.01, 125_000_000])
+async def test_galaxy_charges_once_across_confirmations(db: Path, balance: float) -> None:
+    buyer = User.create_if_not_exists(1, "Alice")
+    buyer.money = balance
+    store = StoreView(1, 0, 0, Mock())
+    owner = AsyncMock()
+    owner.user.id = 1
+    await store.galaxy.callback(owner)
+    prompt = owner.response.send_message.await_args
+    assert "$50,000,000" in prompt.args[0] and prompt.kwargs["ephemeral"]
+    confirm = prompt.kwargs["view"]
+    assert await confirm.interaction_check(owner)
+    assert buyer.money == balance and not owns_galaxy(db)
+    await asyncio.gather(
+        confirm.confirm.callback(owner),
+        GalaxyConfirmView(1).confirm.callback(AsyncMock()),
+    )
+    assert owns_galaxy(db)
+    assert buyer.money == User.from_db(1).money == balance - 50_000_000
+
+
+async def test_galaxy_cancel_and_balance_drop(db: Path) -> None:
+    buyer = User.create_if_not_exists(1, "Alice")
+    buyer.money = 50_000_000
+    confirm = GalaxyConfirmView(1)
+    stranger = AsyncMock()
+    stranger.user.id = 2
+    assert not await confirm.interaction_check(stranger)
+    await confirm.cancel.callback(AsyncMock())
+    await confirm.confirm.callback(AsyncMock())
+    assert not owns_galaxy(db) and buyer.money == 50_000_000
+    pending = GalaxyConfirmView(1)
+    buyer.money -= 0.01
+    await pending.confirm.callback(AsyncMock())
+    assert not owns_galaxy(db) and buyer.money == 49_999_999.99
+
+
+async def test_galaxy_failed_debit_rolls_back_unlock(db: Path) -> None:
+    buyer = User.create_if_not_exists(1, "Alice")
+    buyer.money = 60_000_000
+    buyer.save()
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "CREATE TRIGGER reject BEFORE UPDATE ON users "
+            "BEGIN SELECT RAISE(ABORT, 'write failed'); END"
+        )
+    await GalaxyConfirmView(1).confirm.callback(AsyncMock())
+    assert not owns_galaxy(db)
+    assert buyer.money == User.from_db(1).money == 60_000_000
 
 
 class TestStoreViewCheckBalance:

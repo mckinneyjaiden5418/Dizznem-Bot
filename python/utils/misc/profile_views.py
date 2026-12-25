@@ -12,13 +12,23 @@ from log import logger
 from utils.misc.profile_card import COLORS, DEFAULT_COLOR, ProfileCard
 
 
-def get_profile_color(db: Path, user_id: int) -> str:
-    """Use graphite until the member selects a supported color."""
+def get_profile_options(db: Path, user_id: int, prestige: int) -> tuple[str, list[str]]:
+    """Resolve saved style and unlocked options for the displayed member."""
     with closing(sqlite3.connect(db)) as conn:
         row = conn.execute(
             "SELECT color FROM profile_colors WHERE user_id = ?", (user_id,)
         ).fetchone()
-    return row[0] if row and row[0] in COLORS else DEFAULT_COLOR
+        galaxy = conn.execute(
+            "SELECT 1 FROM profile_unlocks WHERE user_id = ? AND theme = 'Galaxy'",
+            (user_id,),
+        ).fetchone()
+    options = list(COLORS)
+    if prestige < 1:
+        options.remove("Royal Gold")
+    if not galaxy:
+        options.remove("Galaxy")
+    selected = row[0] if row and row[0] in options else DEFAULT_COLOR
+    return selected, options
 
 
 def _save_color(db: Path, user_id: int, color: str) -> None:
@@ -34,7 +44,13 @@ class ProfileView(View):
     """Reuse the original avatar and stats while the menu is active."""
 
     def __init__(
-        self, db: Path, owner_id: int, card: ProfileCard, avatar: bytes, color: str
+        self,
+        db: Path,
+        owner_id: int,
+        card: ProfileCard,
+        avatar: bytes,
+        color: str,
+        options: list[str],
     ) -> None:
         super().__init__(timeout=120)
         self.db = db
@@ -45,8 +61,8 @@ class ProfileView(View):
         self._lock = asyncio.Lock()
         self._selection = 0
         self.choose_color.options = [
-            SelectOption(label=name, emoji=colors[0], default=name == color)
-            for name, colors in COLORS.items()
+            SelectOption(label=name, emoji=COLORS[name][0], default=name == color)
+            for name in options
         ]
 
     async def interaction_check(self, interaction: Interaction) -> bool:
@@ -58,12 +74,14 @@ class ProfileView(View):
         )
         return False
 
-    @select(placeholder="Choose a free profile color")
+    @select(placeholder="Choose a profile color or theme")
     async def choose_color(self, interaction: Interaction, menu: Select) -> None:
         """Replace the attachment in place and remember the selection."""
         color = menu.values[0]
-        if color not in COLORS:
-            await interaction.response.send_message("Unknown color.", ephemeral=True)
+        if color not in {option.value for option in menu.options}:
+            await interaction.response.send_message(
+                "That style is unavailable.", ephemeral=True
+            )
             return
         self._selection += 1
         selection = self._selection

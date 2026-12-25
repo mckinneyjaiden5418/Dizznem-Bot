@@ -16,7 +16,7 @@ from utils.misc.leaderboard import (
 )
 from utils.misc.leaderboard_views import LeaderboardView
 from utils.misc.profile_card import ProfileCard
-from utils.misc.profile_views import ProfileView, get_profile_color
+from utils.misc.profile_views import ProfileView, get_profile_options
 from utils.money.stocks import get_user_stocks
 from utils.numbers import format_number
 
@@ -174,7 +174,7 @@ class UserInfo(commands.Cog):
             ranks=tuple(fmt_rank(ranks[key]) for key in ("balance", "networth", "prestige", "level")),
         )
         try:
-            color = await run_db_worker(get_profile_color, USERS_DB_PATH, user_id)
+            color, options = await run_db_worker(get_profile_options, USERS_DB_PATH, user_id, prestige)
             avatar = await asyncio.wait_for(
                 (member or ctx.author).display_avatar.replace(size=256, format="png").read(),
                 timeout=5,
@@ -185,7 +185,7 @@ class UserInfo(commands.Cog):
         else:
             try:
                 if ctx.author.id == user_id:
-                    view = ProfileView(USERS_DB_PATH, user_id, card, avatar, color)
+                    view = ProfileView(USERS_DB_PATH, user_id, card, avatar, color, options)
                     view.message = await ctx.send(file=file, view=view)
                 else:
                     await ctx.send(file=file)

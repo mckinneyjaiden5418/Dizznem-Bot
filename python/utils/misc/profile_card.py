@@ -6,6 +6,7 @@ from pathlib import Path
 
 from discord import File
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+from utils.misc.profile_backgrounds import background
 from utils.numbers import format_number
 
 FONT = Path(__file__).with_name("fonts") / "Lato-Bold.ttf"
@@ -19,6 +20,8 @@ COLORS = {
     "Orange": ("🟠", "#391c0d", "#f57119", "#ffcc86"),
     "Yellow": ("🟡", "#33290b", "#efb600", "#fff29a"),
     "Pink": ("🩷", "#380e2c", "#e73998", "#ffb1df"),
+    "Royal Gold": ("👑", "#211808", "#cb8b26", "#ffe49a"),
+    "Galaxy": ("🌌", "#130c36", "#be63ff", "#8aeaff"),
 }
 
 
@@ -43,7 +46,12 @@ class ProfileCard:
         """Build an in-memory PNG with an accessible text equivalent."""
         _, base, accent, light = COLORS[color]
         gradient = Image.linear_gradient("L").rotate(90)
-        image = ImageOps.colorize(gradient.resize((1200, 620)), base, "#09090e")
+        special = color in ("Royal Gold", "Galaxy")
+        image = (
+            background(color).copy()
+            if special
+            else ImageOps.colorize(gradient.resize((1200, 620)), base, "#09090e")
+        )
         draw = ImageDraw.Draw(image, "RGBA")
 
         def text(
@@ -66,8 +74,11 @@ class ProfileCard:
                 value += "…"
             draw.text((x, y), value, font=font, fill=fill, anchor=anchor)
 
-        for offset in range(0, 60, 12):
-            draw.arc((580, -450 + offset, 1510, 61 + offset), 0, 175, accent + "30", 2)
+        if not special:
+            for offset in range(0, 60, 12):
+                draw.arc(
+                    (580, -450 + offset, 1510, 61 + offset), 0, 175, accent + "30", 2
+                )
         with Image.open(BytesIO(avatar)) as source:
             portrait = ImageOps.fit(source.convert("RGBA"), (248, 248))
         mask = Image.new("L", (248, 248))
@@ -90,24 +101,44 @@ class ProfileCard:
         text(350, 80, name, 76, 530, anchor="lm")
         text(350, 143, "@" + self.username, 36, 530, "#dedee7", "lm")
         gold = "#ffda78"
-        draw.polygon(
-            [
-                (1035, 27),
-                (1049, 57),
-                (1082, 61),
-                (1057, 84),
-                (1064, 117),
-                (1035, 101),
-                (1006, 117),
-                (1013, 84),
-                (988, 61),
-                (1021, 57),
-            ],
-            fill=gold,
-        )
-        draw.polygon([(1035, 27), (1035, 76), (1021, 57)], fill="#fff2b4")
-        draw.polygon([(1035, 76), (1082, 61), (1057, 84), (1064, 117)], fill="#eaa72f")
-        draw.polygon([(1035, 76), (1035, 101), (1006, 117)], fill="#eaa72f")
+        if color == "Royal Gold":
+            draw.polygon(
+                [
+                    (977, 48),
+                    (1009, 72),
+                    (1035, 32),
+                    (1061, 72),
+                    (1093, 48),
+                    (1080, 101),
+                    (990, 101),
+                ],
+                gold,
+            )
+            draw.rounded_rectangle((989, 105, 1081, 115), 4, "#eaa72f")
+            for x, y in ((977, 48), (1035, 32), (1093, 48)):
+                draw.ellipse((x - 6, y - 6, x + 6, y + 6), "#fff2b4")
+            draw.polygon([(1035, 59), (1046, 76), (1035, 93), (1024, 76)], "#9b2828")
+        else:
+            draw.polygon(
+                [
+                    (1035, 27),
+                    (1049, 57),
+                    (1082, 61),
+                    (1057, 84),
+                    (1064, 117),
+                    (1035, 101),
+                    (1006, 117),
+                    (1013, 84),
+                    (988, 61),
+                    (1021, 57),
+                ],
+                fill=gold,
+            )
+            draw.polygon([(1035, 27), (1035, 76), (1021, 57)], fill="#fff2b4")
+            draw.polygon(
+                [(1035, 76), (1082, 61), (1057, 84), (1064, 117)], fill="#eaa72f"
+            )
+            draw.polygon([(1035, 76), (1035, 101), (1006, 117)], fill="#eaa72f")
         text(1035, 148, f"Prestige {self.prestige:,}", 35, 230, gold)
         text(350, 216, f"Level {self.level:,}", 38, 167, anchor="lm")
         percent = f"{self.progress}%"
