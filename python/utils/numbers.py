@@ -16,7 +16,7 @@ def format_number(number: float) -> str:
     Returns:
         str: Formatted money as a readable string.
     """
-    formatted_money: str = f"{number:,.2f}"
+    formatted_money: str = f"{number:z,.2f}"
     return formatted_money.removesuffix(".00")
 
 
