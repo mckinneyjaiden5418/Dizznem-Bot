@@ -1,5 +1,7 @@
 """User info bot commands."""
 
+import asyncio
+
 from bot.bot import DizznemBot
 from discord import Color, Embed, Member
 from discord.ext import commands
@@ -59,7 +61,7 @@ class UserInfo(commands.Cog):
 
         level: int = user.level
         message_count: int = user.message_count
-        level_rank: int | None = get_level_rank(USERS_DB_PATH, user_id)
+        level_rank = await asyncio.to_thread(get_level_rank, USERS_DB_PATH, user_id)
         rank_display: str = f"**#{level_rank}**" if level_rank else "**Unranked**"
 
         total_for_current: float = self.messages_for_level(level - 1)
@@ -153,11 +155,12 @@ class UserInfo(commands.Cog):
             progress_bar_length - filled_blocks
         )
 
+        prestige: int = user.prestige
         balance: float = user.money
         total_networth: float = get_net_worth(user=user, db_path=USERS_DB_PATH)
         stock_value: float = total_networth - balance
 
-        ranks: dict[str, int | None] = get_all_ranks(USERS_DB_PATH, user_id)
+        ranks = await asyncio.to_thread(get_all_ranks, USERS_DB_PATH, user_id)
 
         def fmt_rank(rank: int | None) -> str:
             return f"#{rank}" if rank else "Unranked"
@@ -171,7 +174,7 @@ class UserInfo(commands.Cog):
         embed.add_field(name="👤 Username", value=f"**{username}**", inline=True)
         embed.add_field(
             name="⭐ Prestige",
-            value=f"**{format_number(user.prestige)}**",
+            value=f"**{format_number(prestige)}**",
             inline=True,
         )
         embed.add_field(
@@ -233,7 +236,7 @@ class UserInfo(commands.Cog):
         Args:
             ctx (commands.Context): Context.
         """
-        embed: Embed = build_leaderboard_embed("balance")
+        embed = await asyncio.to_thread(build_leaderboard_embed, "balance")
         view: LeaderboardView = LeaderboardView()
         view.message = await ctx.send(embed=embed, view=view)
 
