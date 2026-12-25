@@ -18,92 +18,74 @@ Only include usernames if relevant to understanding the context.
 Use short bullet points.
 Keep the summary under 400 words."""
 
+DEEPSEEK_MODEL = "deepseek-flash"
 
-def get_ai_response(prompt: str, api_key: str, cache: list[dict]) -> str:
-    """Get an AI response from DeepSeek.
 
-    Args:
-        prompt (str): The user's prompt.
-        api_key (str): DeepSeek API key.
-        cache (list[dict]): A list of previous messages for context.
-
-    Returns:
-        str: The AI response.
-    """
+def _complete(messages: list[dict], api_key: str, subject: str) -> str:
+    """Request a final answer without logging messages or provider error bodies."""
+    fallback = f"I couldn't generate a {subject} right now. Try again later."
     try:
-        response: requests.Response = requests.post(
-            "https://api.deepseek.com/v1/chat/completions",
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
+        response = requests.post(
+            "https://api.deepseek.com/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}"},
             json={
-                "model": "deepseek-chat",
-                "messages": [
-                    {"role": "system", "content": SYSTEM_NOTE},
-                    *cache,
-                    {"role": "user", "content": prompt},
-                ],
+                "model": DEEPSEEK_MODEL,
+                "thinking": {"type": "disabled"},
+                "messages": messages,
             },
             timeout=15,
         )
-        data: dict = response.json()
-        if "choices" in data and len(data["choices"]) > 0:
-            return data["choices"][0]["message"]["content"].strip()
-        logger.error(f"Unexpected DeepSeek API response: {data}")
-        return (  # noqa: TRY300
-            "I couldn't generate a response right now. Try again later."
-        )
+        if response.status_code != 200:
+            logger.error("DeepSeek %s failed (HTTP %d)", subject, response.status_code)
+            return fallback
+        data = response.json()
     except requests.Timeout:
-        logger.error("DeepSeek API request timed out.")
+        logger.error("DeepSeek %s timed out", subject)
         return "The request timed out. Try again later."
-    except requests.RequestException as e:
-        logger.exception("Error generating AI response.", exc_info=e)
-        return "Something went wrong generating a response."
+    except requests.JSONDecodeError:
+        logger.error("Invalid JSON in DeepSeek %s", subject)
+        return fallback
+    except requests.RequestException:
+        logger.error("DeepSeek %s request failed", subject)
+        return f"Something went wrong generating a {subject}."
+
+    match data:
+        case {"usage": {"total_tokens": int(tokens)}}:
+            logger.debug("DeepSeek %s used %d tokens", subject, tokens)
+    match data:
+        case {"choices": [{"message": {"content": str(content)}}, *_]} if (
+            content.strip()
+        ):
+            return content.strip()
+
+    logger.error("Missing or invalid content in DeepSeek %s", subject)
+    return fallback
+
+
+def get_ai_response(prompt: str, api_key: str, cache: list[dict]) -> str:
+    """Answer a prompt with Dizznem's personality and channel history."""
+    return _complete(
+        [
+            {"role": "system", "content": SYSTEM_NOTE},
+            *cache,
+            {"role": "user", "content": prompt},
+        ],
+        api_key,
+        "response",
+    )
 
 
 def get_ai_summary(message_block: str, api_key: str) -> str:
-    """Summarize a block of Discord messages using DeepSeek.
-
-    Args:
-        message_block (str): Chronological plain-text block of channel messages.
-        api_key (str): DeepSeek API key.
-
-    Returns:
-        str: The AI-generated summary, or an error string on failure.
-    """
-    try:
-        response: requests.Response = requests.post(
-            "https://api.deepseek.com/v1/chat/completions",
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
+    """Summarize a chronological block of Discord messages."""
+    return _complete(
+        [
+            {"role": "system", "content": SUMMARY_SYSTEM_NOTE},
+            {
+                "role": "user",
+                "content": "Please summarize the following Discord messages:\n\n"
+                + message_block,
             },
-            json={
-                "model": "deepseek-chat",
-                "messages": [
-                    {"role": "system", "content": SUMMARY_SYSTEM_NOTE},
-                    {
-                        "role": "user",
-                        "content": (
-                            "Please summarize the following Discord messages:\n\n"
-                            + message_block
-                        ),
-                    },
-                ],
-            },
-            timeout=15,
-        )
-        data: dict = response.json()
-        if "choices" in data and len(data["choices"]) > 0:
-            return data["choices"][0]["message"]["content"].strip()
-        logger.error(f"Unexpected DeepSeek API response: {data}")
-        return (  # noqa: TRY300
-            "I couldn't generate a summary right now. Try again later."
-        )
-    except requests.Timeout:
-        logger.error("DeepSeek summarize request timed out.")
-        return "The request timed out. Try again later."
-    except requests.RequestException as e:
-        logger.exception("Error generating AI summary.", exc_info=e)
-        return "Something went wrong generating a summary."
+        ],
+        api_key,
+        "summary",
+    )
