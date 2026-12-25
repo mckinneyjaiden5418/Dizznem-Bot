@@ -34,7 +34,6 @@ def background(theme: str) -> Image.Image:
             texture, "#060609", "#ffd472", "#403120", midpoint=104
         )
         draw = ImageDraw.Draw(image)
-        draw.rounded_rectangle((9, 9, 1190, 610), 30, outline="#bf9142", width=3)
         draw.ellipse((36, 31, 315, 310), outline="#edbd5e", width=4)
         return image
 

@@ -127,18 +127,28 @@ class UserInfo(commands.Cog):
         ctx: commands.Context,
         member: Member | None = None,
     ) -> None:
-        """Profile command.
+        """Show a profile card, falling back to the original embed."""
+        await self._show_profile(ctx, member, classic=False)
 
-        Args:
-            ctx (commands.Context): Context.
-            member (Member | None): Member if mentioned.
-        """
-        user_id: int = member.id if member else ctx.author.id
-        username: str = member.name if member else ctx.author.name
-        display_name: str = member.display_name if member else ctx.author.display_name
-        avatar_url: str = (
-            member.display_avatar.url if member else ctx.author.display_avatar.url
-        )
+    @commands.hybrid_command(
+        name="profileclassic",
+        description="View your profile or another member's in the original embed",
+    )
+    async def profileclassic(
+        self, ctx: commands.Context, member: Member | None = None
+    ) -> None:
+        """Show the original embed without changing the selected profile style."""
+        await self._show_profile(ctx, member, classic=True)
+
+    async def _show_profile(
+        self, ctx: commands.Context, member: Member | None, *, classic: bool
+    ) -> None:
+        """Use the same stats and rankings for both profile formats."""
+        target = member or ctx.author
+        user_id = target.id
+        username = target.name
+        display_name = target.display_name
+        avatar_url = target.display_avatar.url
 
         if ctx.interaction and not ctx.interaction.response.is_done():
             await ctx.defer()
@@ -173,27 +183,27 @@ class UserInfo(commands.Cog):
             balance=balance, stocks=stock_value, worth=total_networth,
             ranks=tuple(fmt_rank(ranks[key]) for key in ("balance", "networth", "prestige", "level")),
         )
-        try:
-            color, options = await run_db_worker(get_profile_options, USERS_DB_PATH, user_id, prestige)
-            avatar = await asyncio.wait_for(
-                (member or ctx.author).display_avatar.replace(size=256, format="png").read(),
-                timeout=5,
-            )
-            file = await asyncio.to_thread(card.render, avatar, color)
-        except Exception:
-            logger.warning("Profile rendering failed for user %s", user_id, exc_info=True)
-        else:
+        if not classic:
             try:
-                if ctx.author.id == user_id:
-                    view = ProfileView(USERS_DB_PATH, user_id, card, avatar, color, options)
-                    view.message = await ctx.send(file=file, view=view)
-                else:
-                    await ctx.send(file=file)
-                return
-            except Forbidden:
-                logger.info("Cannot attach profile card, using embed instead.")
+                color, options = await run_db_worker(get_profile_options, USERS_DB_PATH, user_id, prestige)
+                avatar = await asyncio.wait_for(
+                    target.display_avatar.replace(size=256, format="png").read(),
+                    timeout=5,
+                )
+                file = await asyncio.to_thread(card.render, avatar, color)
+            except Exception:
+                logger.warning("Profile rendering failed for user %s", user_id, exc_info=True)
+            else:
+                try:
+                    if ctx.author.id == user_id:
+                        view = ProfileView(USERS_DB_PATH, user_id, card, avatar, color, options)
+                        view.message = await ctx.send(file=file, view=view)
+                    else:
+                        await ctx.send(file=file)
+                    return
+                except Forbidden:
+                    logger.info("Cannot attach profile card, using embed instead.")
 
-        # Keep the original embed for unavailable avatars, rendering or attachments.
         filled_blocks = progress // 5
         progress_bar = "█" * filled_blocks + "░" * (20 - filled_blocks)
         embed: Embed = Embed(

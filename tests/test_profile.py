@@ -37,8 +37,9 @@ def profile(users_db: Path, monkeypatch: pytest.MonkeyPatch):
     )
     cog = user_info.UserInfo(Mock())
 
-    async def show(member=None):
-        await cog.profile.callback(cog, ctx, member)
+    async def show(member=None, *, classic=False):
+        command = cog.profileclassic if classic else cog.profile
+        await command.callback(cog, ctx, member)
         return ctx.send.await_args.kwargs
 
     return ctx, show
@@ -273,6 +274,28 @@ async def test_trade_waits_for_profile_snapshot(profile, monkeypatch):
             release.set()
     assert user.USER_CACHE[42].money == 5
     assert "Balance $0, Stocks $5, Net Worth $5" in pending.result()["file"].description
+
+
+@pytest.mark.parametrize("other", [False, True])
+async def test_classic_matches_fallback_without_rendering(profile, other):
+    ctx, show = profile
+    target = ctx.author
+    member = None
+    if other:
+        member = target
+        ctx.author = Mock(id=99)
+    target.display_avatar.url = "https://example.com/alice.png"
+    with patch.object(ProfileCard, "render") as render:
+        response = await show(member, classic=True)
+        render.assert_not_called()
+    target.display_avatar.replace.assert_not_called()
+    assert set(response) == {"embed"}
+    embed = response["embed"]
+    assert embed.author.name == "Alice's Profile"
+    assert embed.footer.text == "User ID: 42"
+    assert any(field.name.endswith("Server Rankings") for field in embed.fields)
+    target.display_avatar.replace.return_value.read.side_effect = TimeoutError
+    assert (await show(member))["embed"].to_dict() == embed.to_dict()
 
 
 @pytest.mark.parametrize("failure", ["image", "attachment"])

@@ -5,8 +5,6 @@ from io import BytesIO
 from pathlib import Path
 
 from discord import File
-from PIL import Image, ImageDraw, ImageFont, ImageOps
-from utils.misc.profile_backgrounds import background
 from utils.numbers import format_number
 
 FONT = Path(__file__).with_name("fonts") / "Lato-Bold.ttf"
@@ -44,6 +42,10 @@ class ProfileCard:
 
     def render(self, avatar: bytes, color: str) -> File:
         """Build an in-memory PNG with an accessible text equivalent."""
+        # Keep the classic embed and other commands available without Pillow.
+        from PIL import Image, ImageDraw, ImageFont, ImageOps
+        from utils.misc.profile_backgrounds import background
+
         _, base, accent, light = COLORS[color]
         gradient = Image.linear_gradient("L").rotate(90)
         special = color in ("Royal Gold", "Galaxy")
