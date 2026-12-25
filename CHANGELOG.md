@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Balances that round to zero now display as `$0` instead of `$-0`.
 - Autosave now saves changed users together without blocking Discord, keeps newer edits pending and retries failed database writes on the next cycle.
 - Simultaneous `$aba` or `$rogue` requests now share one wiki cache refresh per game when data is missing or expired.
 - Leaderboards and profiles now share ranks for ties (1, 1, 3). Missing users stay unranked, and net worth rankings load holdings in one query.
