@@ -5,11 +5,11 @@ import sqlite3
 from datetime import datetime, timezone
 from decimal import Decimal, localcontext
 from pathlib import Path
-from typing import Any
 
 import yfinance as yf
 from log import logger
 from user import User
+from yfinance.exceptions import YFException
 
 USERS_DB_PATH: Path = Path("data/users.db")
 WEEKDAY: int = 4  # 0 - 4 for Monday - Friday
@@ -105,10 +105,11 @@ def refresh_prices(db_path: Path) -> None:
             if ticker is None:
                 continue
             try:
-                data: yf.Ticker = yf.Ticker(ticker)
-                info: Any = data.fast_info
-                price: float = float(info.last_price)
-                open_price: float = float(info.open)
+                info = yf.Ticker(ticker).info
+                price = float(info.get("regularMarketPrice") or info.get("currentPrice"))
+                open_price = float(info.get("regularMarketOpen") or info.get("open"))
+                if not all(math.isfinite(p) and p > 0 for p in (price, open_price)):
+                    raise ValueError("Invalid stock quote")
                 cursor.execute(
                     """
                     UPDATE stock_prices
@@ -117,7 +118,7 @@ def refresh_prices(db_path: Path) -> None:
                     """,
                     (price, open_price, datetime.now(timezone.utc).isoformat(), name),
                 )
-            except (ValueError, AttributeError) as exc:
+            except (ValueError, TypeError, AttributeError, OSError, YFException) as exc:
                 logger.exception(
                     f"Failed to fetch price for {name} ({ticker})",
                     exc_info=exc,
