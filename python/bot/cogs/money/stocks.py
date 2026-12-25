@@ -8,6 +8,8 @@ from bot.bot import DizznemBot
 from discord import Color, Embed
 from discord.ext import commands, tasks
 from log import logger
+from user import run_db_worker
+from utils.general import get_command_user
 from utils.money.stock_views import BuyView, SellView
 from utils.money.stocks import (
     STOCK_MAP,
@@ -16,12 +18,20 @@ from utils.money.stocks import (
     ensure_stocks_tables,
     get_all_prices,
     get_price,
-    get_user_balance,
     get_user_stocks,
     is_market_open,
     refresh_prices,
     sell_stock,
 )
+
+
+async def _acknowledge_read(ctx: commands.Context) -> None:
+    """A worker can queue even when the database is free."""
+    if ctx.interaction and not ctx.interaction.response.is_done():
+        # Errors can stay private while successful results remain public.
+        await ctx.interaction.response.send_message(
+            "Loading stock data…", ephemeral=True, delete_after=3,
+        )
 
 
 class Stocks(commands.Cog):
@@ -68,7 +78,8 @@ class Stocks(commands.Cog):
         Args:
             ctx (commands.Context): Context.
         """
-        prices: list[tuple[str, float, float]] = get_all_prices(USERS_DB_PATH)
+        await _acknowledge_read(ctx)
+        prices = await run_db_worker(get_all_prices, USERS_DB_PATH)
         embed = Embed(
             title="📈 Stock Market",
             color=Color.green(),
@@ -112,7 +123,8 @@ class Stocks(commands.Cog):
             )
             return
 
-        price: float | None = get_price(USERS_DB_PATH, match)
+        await _acknowledge_read(ctx)
+        price = await run_db_worker(get_price, USERS_DB_PATH, match)
         if price is None:
             await ctx.send(
                 embed=Embed(
@@ -124,12 +136,12 @@ class Stocks(commands.Cog):
             )
             return
 
-        balance: float = get_user_balance(ctx.author.id, ctx.author.name)
+        user = await get_command_user(ctx, ctx.author.id, ctx.author.name)
         view = BuyView(
             user_id=ctx.author.id,
             stock_name=match,
             price=price,
-            balance=balance,
+            balance=user.money,
             execute_fn=lambda qty: buy_stock(
                 USERS_DB_PATH,
                 ctx.author.id,
@@ -138,7 +150,7 @@ class Stocks(commands.Cog):
                 qty,
             ),
         )
-        embed: Embed = BuyView.build_embed(match, price, balance, view.max_shares)
+        embed: Embed = BuyView.build_embed(match, price, user.money, view.max_shares)
         view.message = await ctx.send(embed=embed, view=view)
 
     @commands.hybrid_command(name="sellstock", description="Sell shares of a stock")
@@ -164,7 +176,8 @@ class Stocks(commands.Cog):
             )
             return
 
-        price: float | None = get_price(USERS_DB_PATH, match)
+        await _acknowledge_read(ctx)
+        price = await run_db_worker(get_price, USERS_DB_PATH, match)
         if price is None:
             await ctx.send(
                 embed=Embed(
@@ -176,10 +189,7 @@ class Stocks(commands.Cog):
             )
             return
 
-        holdings: list[tuple[str, int, float]] = get_user_stocks(
-            USERS_DB_PATH,
-            ctx.author.id,
-        )
+        holdings = await run_db_worker(get_user_stocks, USERS_DB_PATH, ctx.author.id)
         owned: int = next((qty for name, qty, _ in holdings if name == match), 0)
         if owned == 0:
             await ctx.send(
@@ -215,10 +225,8 @@ class Stocks(commands.Cog):
         Args:
             ctx (commands.Context): Context.
         """
-        holdings: list[tuple[str, int, float]] = get_user_stocks(
-            USERS_DB_PATH,
-            ctx.author.id,
-        )
+        await _acknowledge_read(ctx)
+        holdings = await run_db_worker(get_user_stocks, USERS_DB_PATH, ctx.author.id)
         if not holdings:
             await ctx.send(
                 "You don't own any stocks yet. Use `/stockmarket` to browse.",

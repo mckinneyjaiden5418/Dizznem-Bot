@@ -3,6 +3,8 @@
 import asyncio
 import atexit
 import sqlite3
+from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Self
 
@@ -11,7 +13,25 @@ from log import logger
 DB_PATH: Path = Path("data/users.db")
 
 USER_CACHE: dict[int, "User"] = {}
+# Reserve the permit for the next waiter during handoff so locked() stays
+# true until a new Discord interaction can proceed without queueing.
+USER_WRITE_LOCK = asyncio.BoundedSemaphore(1)
 SAVE_INTERVAL: int = 60
+
+_Snapshot = tuple[str, float, int, int, int, int]
+
+
+def _write_user(conn: sqlite3.Connection, row: _Snapshot) -> None:
+    cursor = conn.execute(
+        """
+        UPDATE users
+        SET name = ?, money = ?, prestige = ?, level = ?, message_count = ?
+        WHERE id = ?
+        """,
+        row,
+    )
+    if cursor.rowcount != 1:
+        raise sqlite3.IntegrityError("Could not save user.")
 
 
 def init_db() -> None:
@@ -68,6 +88,7 @@ class User:
         self.level: int = level
         self.message_count: int = message_count
         self.dirty: bool = False
+        self._pending_save: _Snapshot | None = None
         self._initialized = True
 
     def __setattr__(self, key: str, value: Any) -> None:
@@ -79,6 +100,7 @@ class User:
         """
         if getattr(self, "_initialized", False) and key not in {
             "dirty",
+            "_pending_save",
             "_initialized",
         }:
             object.__setattr__(self, "dirty", True)
@@ -115,6 +137,14 @@ class User:
         return USER_CACHE[user_id]
 
     @classmethod
+    async def get_or_create(cls, user_id: int, username: str) -> "User":
+        """Let uncached Discord requests wait for autosave without blocking the loop."""
+        if user_id in USER_CACHE:
+            return USER_CACHE[user_id]
+        async with USER_WRITE_LOCK:
+            return cls.create_if_not_exists(user_id, username)
+
+    @classmethod
     def create_if_not_exists(cls, user_id: int, username: str) -> "User":
         """Create a new user if they don't exist in the database.
 
@@ -141,6 +171,9 @@ class User:
         USER_CACHE[user_id] = user  # pyright: ignore[reportArgumentType]
         return user  # pyright: ignore[reportReturnType]
 
+    def _snapshot(self, balance: float) -> _Snapshot:
+        return (self.name, balance, self.prestige, self.level, self.message_count, self.id)
+
     def save(self) -> None:
         """Save user's current state to database."""
         with sqlite3.connect(DB_PATH) as conn:
@@ -154,23 +187,9 @@ class User:
         flags only after the entire transaction succeeds.
         """
         for user, balance in balances.items():
-            cursor = conn.execute(
-                """
-                UPDATE users
-                SET name = ?, money = ?, prestige = ?, level = ?, message_count = ?
-                WHERE id = ?
-                """,
-                (
-                    user.name,
-                    balance,
-                    user.prestige,
-                    user.level,
-                    user.message_count,
-                    user.id,
-                ),
-            )
-            if cursor.rowcount != 1:
-                raise sqlite3.IntegrityError("Could not save user.")
+            _write_user(conn, user._snapshot(balance))
+            # Invalidate queued autosaves while we still hold SQLite's write lock.
+            user._pending_save = None
         conn.commit()
         for user, balance in balances.items():
             user.money = balance
@@ -201,14 +220,71 @@ class User:
         )
 
 
+def _save_batch(path: Path, pending: dict[User, _Snapshot]) -> bool:
+    """Write one batch off the event loop without mutating live users."""
+    with closing(sqlite3.connect(path, timeout=0)) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        # A superseded row may be one side of a transfer. Retry the entire batch.
+        if any(user._pending_save is not row for user, row in pending.items()):
+            return False
+        for row in pending.values():
+            _write_user(conn, row)
+    return True
+
+
+async def run_db_worker[T](func: Callable[..., T], *args: Any) -> T:
+    """Keep SQLite workers from overlapping stock transactions with timeout=0."""
+    async with USER_WRITE_LOCK:
+        return await _run_locked_worker(func, *args)
+
+
+async def _run_locked_worker[T](func: Callable[..., T], *args: Any) -> T:
+    worker = asyncio.get_running_loop().run_in_executor(None, func, *args)
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        # Cancelling the caller cannot stop a running SQLite thread. Keep
+        # the lock until it exits, even if shutdown cancels us again.
+        drained = asyncio.gather(worker, return_exceptions=True)
+        while not drained.done():
+            try:
+                await asyncio.shield(drained)
+            except asyncio.CancelledError:
+                continue
+        raise
+
+
+async def _save_dirty_users() -> bool:
+    """Keep edits made during the worker's transaction dirty for the next cycle."""
+    pending = {u: u._snapshot(u.money) for u in USER_CACHE.values() if u.dirty}
+    if not pending:
+        return True
+    for user, row in pending.items():
+        user._pending_save = row
+    try:
+        if not await _run_locked_worker(_save_batch, DB_PATH, pending):
+            return False
+        for user, row in pending.items():
+            if user._pending_save is row and user._snapshot(user.money) == row:
+                user.dirty = False
+        return True
+    finally:
+        for user, row in pending.items():
+            if user._pending_save is row:
+                user._pending_save = None
+
+
 async def autosave() -> None:
     """Periodically save all unsaved users to the database."""
     while True:
-        dirty_users: list[User] = [u for u in USER_CACHE.values() if u.dirty]
-        if dirty_users:
-            logger.debug("Saving unsaved users.")
-            for user in dirty_users:
-                user.save()
+        try:
+            # Snapshot after queued trades settle. If an explicit save supersedes
+            # the batch, retry once immediately with the remaining live changes.
+            async with USER_WRITE_LOCK:
+                if not await _save_dirty_users():
+                    await _save_dirty_users()
+        except (sqlite3.Error, OverflowError):
+            logger.exception("Autosave failed. Retrying on the next cycle.")
         await asyncio.sleep(SAVE_INTERVAL)
 
 

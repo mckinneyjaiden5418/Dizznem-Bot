@@ -12,7 +12,8 @@ from bot.bot import DizznemBot
 from discord import Color, Embed, Member
 from discord.ext import commands
 from log import logger
-from user import User
+from user import USER_WRITE_LOCK, User
+from utils.general import get_command_user
 from utils.money.stocks import USERS_DB_PATH, liquidate_stock
 from utils.numbers import convert_money_str, format_number
 
@@ -69,7 +70,7 @@ class Admin(commands.Cog):
             )
             return
 
-        user: User = User.create_if_not_exists(user_id=member.id, username=member.name)
+        user: User = await get_command_user(ctx, user_id=member.id, username=member.name)
         user.money += amount_float
 
         await ctx.send(
@@ -122,7 +123,7 @@ class Admin(commands.Cog):
             )
             return
 
-        user: User = User.create_if_not_exists(user_id=member.id, username=member.name)
+        user: User = await get_command_user(ctx, user_id=member.id, username=member.name)
         user.money = amount_float
 
         formatted_amount: str = format_number(amount_float)
@@ -217,11 +218,11 @@ class Admin(commands.Cog):
             )
             return
 
+        if ctx.interaction and USER_WRITE_LOCK.locked():
+            await ctx.defer()
         try:
-            settlements: list[tuple[int, int, float, float]] = liquidate_stock(
-                USERS_DB_PATH,
-                stock,
-            )
+            async with USER_WRITE_LOCK:
+                settlements = liquidate_stock(USERS_DB_PATH, stock)
         except ValueError as exc:
             await ctx.send(
                 embed=Embed(
