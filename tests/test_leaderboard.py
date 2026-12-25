@@ -119,6 +119,8 @@ async def test_discord_rankings_run_off_event_loop(
     await cog.level.callback(cog, ctx)
     level_fields = ctx.send.await_args.kwargs["embed"].fields
     assert any("Server Rank" in f.name and "#2" in f.value for f in level_fields)
+    # Avatar failure must preserve the original embed and its rankings.
+    ctx.author.display_avatar.replace.return_value.read = AsyncMock(side_effect=TimeoutError)
     await cog.profile.callback(cog, ctx)
     profile_fields = ctx.send.await_args.kwargs["embed"].fields
     rankings = next(f.value for f in profile_fields if "Server Rankings" in f.name)

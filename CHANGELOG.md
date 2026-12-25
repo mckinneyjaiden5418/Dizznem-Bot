@@ -4,6 +4,7 @@
 
 ### Added
 
+- `$profile` and `/profile` now show a profile card. Choose from eight free colors on your own card and the bot remembers your choice.
 - `$nationalday` and `/nationalday` list today's national days and major U.S. holidays using Eastern Time.
 
 ### Fixed

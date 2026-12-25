@@ -53,6 +53,11 @@ def init_db() -> None:
         """,
         )
 
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS profile_colors "
+            "(user_id INTEGER PRIMARY KEY, color TEXT NOT NULL)"
+        )
+
     logger.info("Database initialized.")
 
 

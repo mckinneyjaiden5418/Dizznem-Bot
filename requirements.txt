@@ -1,5 +1,6 @@
 discord.py[voice] @ git+https://github.com/Rapptz/discord.py@master
 python-dotenv==1.2.2
+Pillow==13.0.0
 python-dateutil==4.0.0
 tzdata==2026.6
 yfinance==1.2.0
