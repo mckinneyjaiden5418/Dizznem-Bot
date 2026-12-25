@@ -4,6 +4,7 @@ import asyncio
 import random
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from bot.bot import DizznemBot
 from discord import Color, Embed, Member, TextChannel, User
@@ -12,6 +13,7 @@ from log import logger
 from utils.misc.count import ensure_count_db, increment_count
 from utils.misc.help import CATEGORY_ORDER, build_help_categories, chunk_lines
 from utils.misc.inspiration import ensure_inspiration_db, get_random_quote
+from utils.misc.national_days import observances
 
 INSPIRATION_DB_PATH: Path = Path("data/inspiration.db")
 COUNT_DB_PATH: Path = Path("data/count.db")
@@ -108,6 +110,20 @@ class Misc(commands.Cog):
                 field_name: str = category if i == 0 else f"{category} (cont.)"
                 embed.add_field(name=field_name, value=chunk, inline=False)
 
+        await ctx.send(embed=embed)
+
+    @commands.hybrid_command(
+        name="nationalday", description="Show today's national days and U.S. holidays"
+    )
+    async def nationalday(self, ctx: commands.Context) -> None:
+        """Show the calendar for the current Eastern date."""
+        today = datetime.now(ZoneInfo("America/New_York")).date()
+        embed = Embed(
+            title=f"📅 National Days • {today:%B} {today.day}, {today.year}",
+            description="\n".join(f"• {name}" for name in observances(today)),
+            color=Color.og_blurple(),
+        )
+        embed.set_footer(text="Eastern Time")
         await ctx.send(embed=embed)
 
     @commands.hybrid_command(

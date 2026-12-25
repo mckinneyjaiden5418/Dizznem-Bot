@@ -19,6 +19,11 @@ A Discord bot for the Dizznem community built with discord.py. Features an econo
 - **Leaderboards** — Rankings by balance, net worth, prestige, and level
 - **Profile & Levels** — Track messages, level up, and view your server rank
 - **Inspiration** — Daily inspirational quotes sent automatically at 8 PM EST
+- **National days** — `$nationalday` and `/nationalday` show today's observances and major U.S. holidays in Eastern Time.
+  The [local calendar](python/utils/misc/national_days.json) includes a curated selection from
+  [Every Day Is a Holiday](https://github.com/james-see/everydayisaholiday/blob/205b8dcf0a8004b6cc450ae27d135e155613850c/docs/holidays.json)
+  ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)) and covers all 366 dates.
+  Holidays appear on their actual dates, even when offices observe them on a different day.
 - **AI Chat** — Talk to Dizznem Bot AI powered by DeepSeek
 - **And more** — Additional commands and features available in the bot
 

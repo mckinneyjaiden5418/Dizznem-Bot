@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `$nationalday` and `/nationalday` list today's national days and major U.S. holidays using Eastern Time.
+
 ### Fixed
 
 - Balances that round to zero now display as `$0` instead of `$-0`.
