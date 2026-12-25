@@ -11,6 +11,7 @@
 
 ### Changed
 
+- AI chat and `$summarize` now use DeepSeek Flash with the existing API key. Invalid replies produce a friendly error without logging the provider's response.
 - Leaderboards now show medals for the top three ranks, including ties. Net worth and portfolio totals stand out, and stock prices appear above their percentage changes since market open.
 
 ### Fixed
