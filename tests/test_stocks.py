@@ -28,6 +28,7 @@ from utils.money.stocks import (
     get_user_stocks,
     is_market_open,
     liquidate_stock,
+    refresh_prices,
     sell_stock,
 )
 
@@ -52,6 +53,31 @@ def funded_user(db: Path) -> tuple[Path, int, str]:
         )
 
     return db, user_id, username
+
+
+@pytest.mark.filterwarnings("error::DeprecationWarning")
+def test_refresh_prices_preserves_prices_on_bad_quotes_and_timeouts(db: Path) -> None:
+    quotes = {
+        "TSLA": {"regularMarketPrice": 123.5, "regularMarketOpen": 120},
+        "NVDA": {"currentPrice": 90},
+        "AAPL": {"currentPrice": float("nan"), "open": 80},
+        "BTC-USD": {"currentPrice": 95000, "open": 94000},
+    }
+
+    def get_info(ticker):
+        if ticker.ticker == "MSFT":
+            raise TimeoutError
+        return quotes.get(ticker.ticker, {})
+
+    with patch("utils.money.stocks.yf.Ticker.get_info", autospec=True, side_effect=get_info):
+        refresh_prices(db)
+
+    prices = {name: (price, opening) for name, price, opening in get_all_prices(db)}
+    assert prices["Dizznem"] == (123.5, 120)
+    assert prices["Karma"] == (DEFAULT_PRICES["Karma"],) * 2
+    assert prices["So6"] == (DEFAULT_PRICES["So6"],) * 2
+    assert prices["BigH"] == (DEFAULT_PRICES["BigH"],) * 2
+    assert prices["Subaru"] == (95000, 94000)
 
 
 async def test_market_displays_direction_at_visible_precision(db: Path) -> None:
