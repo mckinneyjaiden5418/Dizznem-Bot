@@ -2,7 +2,6 @@
 
 import asyncio
 from datetime import datetime, timezone
-from typing import Literal
 
 from bot.bot import DizznemBot
 from discord import Color, Embed
@@ -23,6 +22,7 @@ from utils.money.stocks import (
     refresh_prices,
     sell_stock,
 )
+from utils.numbers import format_number
 
 
 async def _acknowledge_read(ctx: commands.Context) -> None:
@@ -82,20 +82,19 @@ class Stocks(commands.Cog):
         prices = await run_db_worker(get_all_prices, USERS_DB_PATH)
         embed = Embed(
             title="📈 Stock Market",
-            color=Color.green(),
+            color=Color.og_blurple(),
+            description="Price per share and change since market open",
             timestamp=datetime.now(timezone.utc),
         )
         for name, price, open_price in prices:
-            change: float = price - open_price
-            change_pct: float | Literal[0] = (
-                (change / open_price * 100) if open_price else 0
-            )
-            arrow: Literal["🟢"] | Literal["🔴"] = (  # noqa: PYI030
-                "🟢" if change >= 0 else "🔴"
-            )
+            marker, trend = "⚪", "N/A"
+            if open_price:
+                percent = round((price - open_price) / open_price * 100, 2)
+                marker = "🟢" if percent > 0 else "🔴" if percent < 0 else "⚪"
+                trend = f"{percent:+.2f}%" if percent else "0.00%"
             embed.add_field(
-                name=f"{arrow} {name}",
-                value=f"**${price:,.2f}** ({change_pct:+.2f}%)",
+                name=f"{marker} {name}",
+                value=f"**${format_number(price)}**\n`{trend}`",
                 inline=True,
             )
         await ctx.send(embed=embed)
@@ -238,12 +237,12 @@ class Stocks(commands.Cog):
         embed = Embed(
             title=f"💼 {ctx.author.display_name}'s Portfolio",
             color=Color.og_blurple(),
-            description=f"**Total Value: ${total_value:,.2f}**",
+            description=f"## ${format_number(total_value)}",
         )
         for name, qty, value in holdings:
             embed.add_field(
                 name=name,
-                value=f"{qty} shares — **${value:,.2f}**",
+                value=f"**${format_number(value)}**\n{qty:,} {'share' if qty == 1 else 'shares'}",
                 inline=True,
             )
         await ctx.send(embed=embed)

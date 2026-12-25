@@ -115,7 +115,7 @@ def build_leaderboard_embed(category: str) -> Embed:
         rows = get_prestige_leaderboard(USERS_DB_PATH)
         title = "⭐ Prestige Leaderboard"
         color = Color.og_blurple()
-        value_format = "{} prestiges"
+        value_format = "Prestige {}"
     else:  # level
         rows = get_level_leaderboard(USERS_DB_PATH)
         title = "📈 Level Leaderboard"
@@ -123,6 +123,7 @@ def build_leaderboard_embed(category: str) -> Embed:
         value_format = "Level {}"
 
     lines: list[str] = []
+    medals = {1: " 🥇", 2: " 🥈", 3: " 🥉"}
     previous = None
     rank = 0
     for position, (name, value) in enumerate(rows, 1):
@@ -130,7 +131,7 @@ def build_leaderboard_embed(category: str) -> Embed:
             rank = position
             previous = value
         label = value_format.format(format_number(value))
-        lines.append(f"`{rank}.` **{name}** — {label}")
+        lines.append(f"`{rank}.` **{name}** — {label}{medals.get(rank, '')}")
 
     return Embed(
         title=title,

@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 import user as user_module
 from bot.cogs.misc.admin import Admin
+from bot.cogs.money.money import Money
 from bot.cogs.money.stocks import Stocks
 from hypothesis import given
 from hypothesis import strategies as st
@@ -51,6 +52,52 @@ def funded_user(db: Path) -> tuple[Path, int, str]:
         )
 
     return db, user_id, username
+
+
+async def test_market_displays_direction_at_visible_precision(db: Path) -> None:
+    with sqlite3.connect(db) as conn:
+        conn.executemany(
+            "UPDATE stock_prices SET price = ?, open_price = ? WHERE name = ?",
+            [(12.5, 10, "Karma"), (9, 10, "So6"), (999.99, 1000, "Luffy"), (5, 0, "Goku")],
+        )
+    ctx = Mock(interaction=None, send=AsyncMock())
+    with patch("bot.cogs.money.stocks.USERS_DB_PATH", db):
+        await Stocks.stockmarket.callback(Mock(), ctx)
+    fields = {f.name: f.value for f in ctx.send.await_args.kwargs["embed"].fields}
+    assert fields["🟢 Karma"] == "**$12.50**\n`+25.00%`"
+    assert fields["🔴 So6"] == "**$9**\n`-10.00%`"
+    assert fields["⚪ Luffy"] == "**$999.99**\n`0.00%`"
+    assert fields["⚪ Goku"] == "**$5**\n`N/A`"
+
+
+async def test_portfolio_matches_member_net_worth(funded_user: tuple) -> None:
+    db, uid, name = funded_user
+    with sqlite3.connect(db) as conn:
+        conn.executemany(
+            "INSERT INTO user_stocks VALUES (?, ?, ?)",
+            [(uid, "Karma", 1), (uid, "So6", 1000)],
+        )
+    member = Mock(id=uid, display_name="Karma")
+    member.name = name
+    member.display_avatar.url = "https://example.com/karma.png"
+    ctx = Mock(author=member, interaction=None, send=AsyncMock())
+    with patch("bot.cogs.money.stocks.USERS_DB_PATH", db):
+        await Stocks.stocks.callback(Mock(), ctx)
+    portfolio = ctx.send.await_args.kwargs["embed"]
+    assert portfolio.description == "## $7,505"
+    assert {f.name: f.value for f in portfolio.fields} == {
+        "Karma": "**$5**\n1 share",
+        "So6": "**$7,500**\n1,000 shares",
+    }
+
+    ctx.author = Mock(id=123)
+    with patch("bot.cogs.money.money.USERS_DB_PATH", db):
+        await Money.networth.callback(Mock(), ctx, member)
+    worth = ctx.send.await_args.kwargs["embed"]
+    assert member.display_name in worth.title
+    assert worth.thumbnail.url == member.display_avatar.url
+    assert worth.description == "## $107,505"
+    assert [f.value for f in worth.fields] == ["**$100,000**", "**$7,505**"]
 
 
 @pytest.mark.parametrize("command", ["buystock", "sellstock", "stocks", "stockmarket"])
