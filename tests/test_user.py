@@ -1,12 +1,14 @@
 """Tests for user.py."""
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
-from user import User
+from user import User, init_db
 
 
 @pytest.fixture
@@ -50,6 +52,50 @@ class TestDirtyTracking:
             conn.row_factory = sqlite3.Row
             saved = conn.execute("SELECT * FROM users WHERE id = ?", (user.id,)).fetchone()
         assert saved[field] == value
+
+
+@given(
+    user_id=st.integers(1, 2**63 - 1),
+    name=st.text(min_size=1, max_size=32),
+    money=st.floats(-1e12, 1e12),
+    prestige=st.integers(0, 1_000),
+    level=st.integers(0, 1_000),
+    messages=st.integers(0, 1_000_000_000),
+)
+@example(user_id=2**63 - 1, name="O'Brien", money=32.12352532, prestige=2, level=5, messages=81)
+def test_account_survives_cache_reload(
+    user_id: int, name: str, money: float, prestige: int, level: int, messages: int,
+) -> None:
+    """Keep all fields together through a save, cache clear and fresh lookup."""
+    with (
+        closing(sqlite3.connect(":memory:")) as conn,
+        patch("sqlite3.connect", return_value=conn),
+        patch("user.DB_PATH", Path(":memory:")),
+        patch("user.USER_CACHE", {}) as cache,
+    ):
+        init_db()
+        other_id = 2 if user_id == 1 else 1
+        User.create_if_not_exists(other_id, "other")
+        account = User.create_if_not_exists(user_id, "initial")
+        account.name = name
+        account.money = money
+        account.prestige = prestige
+        account.level = level
+        account.message_count = messages
+        account.save()
+        assert not account.dirty
+        assert not conn.in_transaction
+
+        cache.clear()
+        loaded = User.create_if_not_exists(user_id, "fallback")
+        assert loaded is not account and not loaded.dirty
+        assert (loaded.id, loaded.name, loaded.money) == (user_id, name, money)
+        assert (loaded.prestige, loaded.level, loaded.message_count) == (prestige, level, messages)
+        other = User.from_db(other_id)
+        assert other is not None
+        assert (other.name, other.money, other.prestige, other.level, other.message_count) == (
+            "other", 0, 0, 0, 0,
+        )
 
 
 @given(level=st.integers(min_value=0, max_value=1_000))

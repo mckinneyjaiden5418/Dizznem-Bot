@@ -1,9 +1,15 @@
 """Tests for utils/money/steal.py."""
 
+import math
+from unittest.mock import patch
+
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 from utils.money.steal import (
     FAIL_PENALTY_PERCENT,
     STEAL_PERCENT_RANGE,
+    SUCCESS_CHANCE,
     resolve_steal,
 )
 
@@ -40,22 +46,24 @@ class TestResolveSteal:
         assert success is False
         assert amount == pytest.approx(1000.0 * FAIL_PENALTY_PERCENT)
 
-    def test_success_amount_within_configured_range(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """Test that the stolen amount always falls within STEAL_PERCENT_RANGE."""
-        monkeypatch.setattr("utils.money.steal.random.random", lambda: 0.0)
+    @given(
+        target=st.floats(10_000, 10_000_000),
+        rate=st.floats(*STEAL_PERCENT_RANGE),
+    )
+    @example(target=10_000.04, rate=STEAL_PERCENT_RANGE[0])
+    @example(target=10_000.03, rate=STEAL_PERCENT_RANGE[1])
+    @example(target=333.333, rate=0.123456)
+    def test_success_amount_within_configured_range(self, target: float, rate: float) -> None:
+        """A successful steal stays within rounded bounds and pays the chosen rate."""
+        with patch("utils.money.steal.random") as rng:
+            rng.random.return_value = math.nextafter(SUCCESS_CHANCE, 0)
+            rng.uniform.return_value = rate
+            success, amount = resolve_steal(stealer_money=1_000, target_money=target)
 
+        assert success is True
         low, high = STEAL_PERCENT_RANGE
-        for _ in range(20):
-            _success, amount = resolve_steal(stealer_money=500.0, target_money=1000.0)
-            assert low * 1000.0 <= amount <= high * 1000.0
-
-    def test_returns_rounded_amount(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Test that returned amounts are rounded to 2 decimal places."""
-        monkeypatch.setattr("utils.money.steal.random.random", lambda: 0.0)
-        monkeypatch.setattr("utils.money.steal.random.uniform", lambda *_a: 0.123456)
-
-        _success, amount = resolve_steal(stealer_money=1000.0, target_money=333.333)
+        rng.uniform.assert_called_once_with(low, high)
+        assert round(target * low, 2) <= amount <= round(target * high, 2)
         assert amount == round(amount, 2)
+        # Half a cent plus floating-point error at the largest generated balance.
+        assert amount == pytest.approx(target * rate, abs=0.005000001)

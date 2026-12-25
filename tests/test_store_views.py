@@ -1,9 +1,11 @@
 """Tests for utils/money/store_views.py."""
 
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 from user import User
 from utils.money.stocks import ensure_stocks_tables
 from utils.money.store_views import PrestigeConfirmView, StoreView
@@ -72,6 +74,51 @@ class TestStoreViewDeduct:
         assert not await view._deduct(30)  # noqa: SLF001
         assert user.money == 20  # noqa: PLR2004
         assert view.balance == 20  # noqa: PLR2004, SLF001
+
+
+# Price in dollars, recipient and number of messages at prestige zero.
+DIRECT_PURCHASES = {
+    "ask_spark": (50_000, StoreView.DIZZNEM_ID, 1),
+    "inspo_video": (500_000, StoreView.KARMA_ID, 1),
+    "ping_cuckdiff": (10_000, StoreView.CUCKDIFF_ID, 5),
+}
+
+
+@given(
+    balance_cents=st.integers(0, 150_000_000),
+    snapshot=st.integers(0, 1_500_000),
+    orders=st.lists(st.sampled_from(tuple(DIRECT_PURCHASES)), min_size=1, max_size=6),
+)
+@example(balance_cents=5_000_000, snapshot=0, orders=["ask_spark", "ask_spark"])
+@example(balance_cents=49_999_999, snapshot=500_000, orders=["inspo_video", "ping_cuckdiff"])
+@example(balance_cents=56_000_001, snapshot=0, orders=["inspo_video", "ask_spark", "ping_cuckdiff"])
+async def test_direct_purchases_charge_once_and_only_when_fulfilled(
+    balance_cents: int, snapshot: int, orders: list[str],
+) -> None:
+    """Track cash independently in cents across purchases on the same open view."""
+    buyer = User(1, "buyer", balance_cents / 100, prestige=0, level=0, message_count=0)
+    view = StoreView(user_id=buyer.id, balance=snapshot, prestige=0, bot=Mock())
+    with patch("user.USER_CACHE", {buyer.id: buyer}), patch("user.DB_PATH", ":memory:"):
+        for action in orders:
+            price, recipient, deliveries = DIRECT_PURCHASES[action]
+            affordable = balance_cents >= price * 100
+            was_dirty = buyer.dirty
+            interaction = Mock(response=AsyncMock(), channel=AsyncMock())
+            await getattr(view, action).callback(interaction)
+
+            interaction.response.send_message.assert_awaited_once()
+            if affordable:
+                balance_cents -= price * 100
+                assert interaction.channel.send.await_count == deliveries
+                for delivery in interaction.channel.send.await_args_list:
+                    assert f"<@{recipient}>" in delivery.args[0]
+                assert view.balance == buyer.money
+                assert buyer.dirty
+            else:
+                interaction.channel.send.assert_not_awaited()
+                assert buyer.dirty == was_dirty
+                assert interaction.response.send_message.await_args.kwargs["ephemeral"] is True
+            assert buyer.money == pytest.approx(balance_cents / 100, abs=1e-8)
 
 
 class TestStoreModals:
