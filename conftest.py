@@ -2,7 +2,9 @@
 
 import logging
 import sys
+from collections.abc import Awaitable, Callable
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -21,3 +23,23 @@ def users_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(user, "USER_CACHE", {})
     user.init_db()
     return path
+
+
+@pytest.fixture
+def autosave_once(users_db: Path) -> Callable[[], Awaitable[None]]:
+    """Run the real autosave loop up to its first scheduled pause."""
+    import user
+
+    class EndOfCycle(Exception):
+        pass
+
+    async def stop(delay: float) -> None:
+        assert delay == user.SAVE_INTERVAL
+        raise EndOfCycle
+
+    async def run() -> None:
+        with patch("user.asyncio.sleep", stop):
+            with pytest.raises(EndOfCycle):
+                await user.autosave()
+
+    return run

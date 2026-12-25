@@ -1,6 +1,7 @@
 """Tests for user.py."""
 
 import sqlite3
+from collections.abc import Awaitable, Callable
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
@@ -52,6 +53,61 @@ class TestDirtyTracking:
             conn.row_factory = sqlite3.Row
             saved = conn.execute("SELECT * FROM users WHERE id = ?", (user.id,)).fetchone()
         assert saved[field] == value
+
+
+async def test_autosave_skips_clean_users(
+    users_db: Path, autosave_once: Callable[[], Awaitable[None]],
+) -> None:
+    clean = User.create_if_not_exists(1, "clean")
+    changed = User.create_if_not_exists(2, "changed")
+    changed.money = 42.5
+    changed.message_count = 9
+    with sqlite3.connect(users_db) as conn:
+        conn.execute("""
+            CREATE TRIGGER protect_clean BEFORE UPDATE ON users WHEN OLD.id = 1
+            BEGIN SELECT RAISE(ABORT, 'unexpected clean write'); END
+        """)
+    await autosave_once()
+    assert not clean.dirty and not changed.dirty
+    saved = User.from_db(changed.id)
+    assert saved is not None
+    assert (saved.money, saved.message_count) == (42.5, 9)
+
+    with patch("sqlite3.connect", side_effect=AssertionError("Clean cycle opened SQLite")):
+        await autosave_once()
+
+
+async def test_autosave_failure_keeps_unsaved_changes_retryable(
+    users_db: Path, autosave_once: Callable[[], Awaitable[None]],
+) -> None:
+    accounts = [User.create_if_not_exists(i, str(i)) for i in (1, 2, 3)]
+    for account in accounts:
+        account.money = account.id * 10
+    with sqlite3.connect(users_db) as conn:
+        conn.execute("""
+            CREATE TRIGGER reject_second BEFORE UPDATE ON users WHEN OLD.id = 2
+            BEGIN SELECT RAISE(ABORT, 'injected failure'); END
+        """)
+
+    # Allow a future loop to handle the error and continue to its scheduled pause.
+    try:
+        await autosave_once()
+    except sqlite3.IntegrityError as error:
+        assert "injected failure" in str(error)
+
+    with sqlite3.connect(users_db) as conn:
+        saved = dict(conn.execute("SELECT id, money FROM users"))
+        conn.execute("DROP TRIGGER reject_second")
+    assert saved[2] == 0
+    for account in accounts:
+        assert account.money == account.id * 10
+        assert saved[account.id] == (0 if account.dirty else account.money)
+
+    # Simulate restarting autosave after the database fault is removed.
+    await autosave_once()
+    assert all(not account.dirty for account in accounts)
+    with sqlite3.connect(users_db) as conn:
+        assert dict(conn.execute("SELECT id, money FROM users")) == {1: 10, 2: 20, 3: 30}
 
 
 @given(
