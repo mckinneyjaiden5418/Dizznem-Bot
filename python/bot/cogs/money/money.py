@@ -9,7 +9,7 @@ from discord import Asset, Color, Embed, Member, Message
 from discord.ext import commands
 from log import logger  # noqa: F401
 from user import User
-from utils.general import reset_cd
+from utils.general import get_command_user, reset_cd, wait_for_autosave
 from utils.money.stocks import USERS_DB_PATH
 from utils.money.store_views import StoreView
 from utils.numbers import convert_money_str, format_number, get_net_worth
@@ -66,7 +66,7 @@ class Money(commands.Cog):
             member.display_avatar.url if member else ctx.author.display_avatar.url
         )
 
-        user: User = User.create_if_not_exists(user_id=user_id, username=username)
+        user: User = await get_command_user(ctx, user_id=user_id, username=username)
 
         embed: Embed = Embed(
             title=f"💰 {display_name}'s Balance",
@@ -151,12 +151,22 @@ class Money(commands.Cog):
         recipient_username: str = member.name
         recipient_display_name: str = member.display_name
 
-        sender_user: User = User.create_if_not_exists(
+        sender_user: User = await get_command_user(
+            ctx,
             user_id=sender_id,
             username=sender_username,
         )
 
-        if sender_user.money < amount_float:
+        recipient_user = None
+        if sender_user.money >= amount_float:
+            recipient_user = await get_command_user(
+                ctx,
+                user_id=recipient_id,
+                username=recipient_username,
+            )
+
+        # The sender can spend money while an uncached recipient waits for autosave.
+        if recipient_user is None or sender_user.money < amount_float:
             reset_cd(ctx=ctx)
             embed: Embed = Embed(
                 title="Error",
@@ -165,11 +175,6 @@ class Money(commands.Cog):
             )
             await ctx.send(embed=embed, ephemeral=True)
             return
-
-        recipient_user: User = User.create_if_not_exists(
-            user_id=recipient_id,
-            username=recipient_username,
-        )
 
         payment = Decimal(str(amount_float))
         sender_after = _balance_after_transfer(sender_user.money, -payment)
@@ -217,7 +222,8 @@ class Money(commands.Cog):
         display_name: str = member.display_name if member else ctx.author.display_name
         avatar: Asset | None = member.avatar if member else ctx.author.avatar
 
-        user: User = User.create_if_not_exists(user_id=user_id, username=username)
+        user: User = await get_command_user(ctx, user_id=user_id, username=username)
+        await wait_for_autosave(ctx)
         total_networth: float = get_net_worth(user=user, db_path=USERS_DB_PATH)
         stock_value: float = total_networth - user.money
 
@@ -251,7 +257,8 @@ class Money(commands.Cog):
         Args:
             ctx (commands.Context): Context.
         """
-        user: User = User.create_if_not_exists(
+        user: User = await get_command_user(
+            ctx,
             user_id=ctx.author.id,
             username=ctx.author.name,
         )

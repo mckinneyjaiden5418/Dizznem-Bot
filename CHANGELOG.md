@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Autosave now saves changed users together without blocking Discord, keeps newer edits pending and retries failed database writes on the next cycle.
 - Simultaneous `$aba` or `$rogue` requests now share one wiki cache refresh per game when data is missing or expired.
 - Leaderboards and profiles now share ranks for ties (1, 1, 3). Missing users stay unranked, and net worth rankings load holdings in one query.
 - Stock purchases, sales and retirements now save balances and shares together. Failed trades leave both unchanged, and buy and sell orders require positive whole shares.

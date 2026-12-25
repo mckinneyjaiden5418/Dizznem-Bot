@@ -36,11 +36,11 @@ async def measure(
         if statement.strip().upper() == "COMMIT":
             commits += 1
 
-    def tracked_connect(path: Path) -> sqlite3.Connection:
+    def tracked_connect(path: Path, **kwargs) -> sqlite3.Connection:
         nonlocal connections
         assert path == db
         connections += 1
-        conn = connect(path)
+        conn = connect(path, **kwargs)
         conn.set_trace_callback(trace)
         return conn
 
@@ -89,8 +89,7 @@ async def test_save_cycle(
             for i in range(1, total + 1)
         ]
         _, _, connections, commits = sample
-        assert int(dirty > 0) <= commits <= dirty
-        assert int(dirty > 0) <= connections <= dirty
+        assert connections == commits == int(dirty > 0)
 
     elapsed, delay, connections, commits = map(median, zip(*samples, strict=True))
     print(

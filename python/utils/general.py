@@ -1,8 +1,29 @@
 """General util."""
 import asyncio
 
+import user
 from discord import Message
 from discord.ext import commands
+
+
+async def wait_for_autosave(ctx: commands.Context) -> None:
+    """Let a pending write finish before a command accesses the users database."""
+    if not user.USER_WRITE_LOCK.locked():
+        return
+    if ctx.interaction and not ctx.interaction.response.is_done():
+        # A separate acknowledgement keeps the final response's visibility intact.
+        await ctx.interaction.response.send_message(
+            "Waiting for the database…", ephemeral=True, delete_after=3,
+        )
+    async with user.USER_WRITE_LOCK:
+        pass
+
+
+async def get_command_user(ctx: commands.Context, user_id: int, username: str) -> user.User:
+    """Acknowledge a contended slash command before waiting for account creation."""
+    if user_id not in user.USER_CACHE:
+        await wait_for_autosave(ctx)
+    return await user.User.get_or_create(user_id, username)
 
 
 def reset_cd(ctx: commands.Context) -> None:

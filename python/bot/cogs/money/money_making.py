@@ -9,7 +9,7 @@ from discord import Color, Embed, Member, Message
 from discord.ext import commands
 from log import logger  # noqa: F401
 from user import User
-from utils.general import get_user_answer, reset_cd
+from utils.general import get_command_user, get_user_answer, reset_cd
 from utils.money.roblox import check_answer, question
 from utils.money.steal import MIN_TARGET_BALANCE, MIN_THIEF_BALANCE, resolve_steal
 from utils.money.trivia import VALID_ANSWERS, build_trivia_embed, get_random_question
@@ -43,7 +43,7 @@ class MoneyMaking(commands.Cog):
         """
         user_id: int = ctx.author.id
         username: str = ctx.author.name
-        user: User = User.create_if_not_exists(user_id=user_id, username=username)
+        user: User = await get_command_user(ctx, user_id=user_id, username=username)
         daily_value: int = random.randint(100_000, 1_000_000) * (  # noqa: S311
             user.prestige + 1
         )
@@ -72,7 +72,7 @@ class MoneyMaking(commands.Cog):
         """
         user_id: int = ctx.author.id
         username: str = ctx.author.name
-        user: User = User.create_if_not_exists(user_id=user_id, username=username)
+        user: User = await get_command_user(ctx, user_id=user_id, username=username)
         weekly_value: int = random.randint(1_000_000, 5_000_000) * (  # noqa: S311
             user.prestige + 1
         )
@@ -103,7 +103,7 @@ class MoneyMaking(commands.Cog):
         """
         user_id: int = ctx.author.id
         username: str = ctx.author.name
-        user: User = User.create_if_not_exists(user_id=user_id, username=username)
+        user: User = await get_command_user(ctx, user_id=user_id, username=username)
 
         try:
             if amount.lower() == "all":
@@ -217,11 +217,13 @@ class MoneyMaking(commands.Cog):
             )
             return
 
-        thief: User = User.create_if_not_exists(
+        thief: User = await get_command_user(
+            ctx,
             user_id=ctx.author.id,
             username=ctx.author.name,
         )
-        target: User = User.create_if_not_exists(
+        target: User = await get_command_user(
+            ctx,
             user_id=member.id, username=member.name,
         )
 
@@ -285,7 +287,7 @@ class MoneyMaking(commands.Cog):
 
         user_id: int = ctx.author.id
         username: str = ctx.author.name
-        user: User = User.create_if_not_exists(user_id=user_id, username=username)
+        user: User = await get_command_user(ctx, user_id=user_id, username=username)
         earnings: int = random.randint(25000, 50000) * (user.prestige + 1)  # noqa: S311
 
         loading_message: Message = await ctx.send(
@@ -397,7 +399,7 @@ class MoneyMaking(commands.Cog):
         """
         user_id: int = ctx.author.id
         username: str = ctx.author.name
-        user: User = User.create_if_not_exists(user_id=user_id, username=username)
+        user: User = await get_command_user(ctx, user_id=user_id, username=username)
         earnings: int = random.randint(5_000, 10_000) * (  # noqa: S311
             user.prestige + 1
         )

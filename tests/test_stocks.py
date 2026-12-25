@@ -1,6 +1,8 @@
 """Tests for utils/money/stocks.py."""
 
+import asyncio
 import sqlite3
+import threading
 from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, datetime
@@ -8,7 +10,9 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+import user as user_module
 from bot.cogs.misc.admin import Admin
+from bot.cogs.money.stocks import Stocks
 from hypothesis import given
 from hypothesis import strategies as st
 from user import User, init_db
@@ -47,6 +51,107 @@ def funded_user(db: Path) -> tuple[Path, int, str]:
         )
 
     return db, user_id, username
+
+
+@pytest.mark.parametrize("command", ["buystock", "sellstock", "stocks", "stockmarket"])
+async def test_stock_reads_acknowledge_while_autosave_holds_exclusive_lock(
+    funded_user: tuple, command: str,
+) -> None:
+    db, uid, name = funded_user
+    assert buy_stock(db, uid, name, "Karma", 1)[0]
+    ctx = Mock(author=Mock(id=uid, display_name=name), send=AsyncMock())
+    ctx.author.name = name
+    response = ctx.interaction.response
+    response.is_done.return_value = False
+    acknowledged = asyncio.Event()
+    response.send_message = AsyncMock(side_effect=lambda *args, **kwargs: acknowledged.set())
+    lock = asyncio.Lock()
+    loop_thread = threading.get_ident()
+    connect = sqlite3.connect
+
+    def read(path):
+        assert path == db and threading.get_ident() != loop_thread
+        return connect(path)
+
+    args = ("Karma",) if command in ("buystock", "sellstock") else ()
+    with (
+        patch("user.USER_WRITE_LOCK", lock),
+        patch("bot.cogs.money.stocks.USERS_DB_PATH", db),
+        patch("sqlite3.connect", read),
+    ):
+        async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+            async with lock:
+                with closing(connect(db)) as writer:
+                    writer.execute("BEGIN EXCLUSIVE")
+                    tasks.create_task(getattr(Stocks, command).callback(Mock(), ctx, *args))
+                    await acknowledged.wait()
+                    ctx.send.assert_not_awaited()
+    ctx.send.assert_awaited_once()
+    assert ctx.send.await_args.kwargs["embed"].title
+
+
+async def test_stock_slash_acknowledges_before_worker_dispatch(db: Path) -> None:
+    ctx = Mock(send=AsyncMock())
+    response = ctx.interaction.response
+    response.is_done.return_value = False
+    response.send_message = AsyncMock()
+    loop = asyncio.get_running_loop()
+    queued = asyncio.Event()
+    result = loop.create_future()
+
+    def submit(executor, func, *args):
+        queued.set()
+        return result
+
+    with patch.object(loop, "run_in_executor", submit), patch("bot.cogs.money.stocks.USERS_DB_PATH", db):
+        async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+            tasks.create_task(Stocks.stockmarket.callback(Mock(), ctx))
+            await queued.wait()
+            try:
+                response.send_message.assert_awaited_once()
+                assert response.send_message.await_args.kwargs["ephemeral"]
+                ctx.send.assert_not_awaited()
+            finally:
+                result.set_result([("Karma", 5, 5)])
+    ctx.send.assert_awaited_once()
+    assert not ctx.send.await_args.kwargs.get("ephemeral")
+
+
+async def test_purchase_waits_for_stock_reader(funded_user: tuple) -> None:
+    db, uid, name = funded_user
+    lock = asyncio.Lock()
+    loop = asyncio.get_running_loop()
+    reading = asyncio.Event()
+    release = threading.Event()
+
+    def hold_read(path: Path):
+        with closing(sqlite3.connect(path)) as conn:
+            conn.execute("BEGIN")
+            conn.execute("SELECT * FROM stock_prices").fetchall()
+            loop.call_soon_threadsafe(reading.set)
+            assert release.wait(timeout=5)
+        return get_all_prices(path)
+
+    ctx = Mock(send=AsyncMock())
+    interaction = AsyncMock()
+    interaction.response.defer.side_effect = release.set
+    view = ConfirmView("Buy", "Karma", 1, 5, lambda qty: buy_stock(db, uid, name, "Karma", qty))
+    with (
+        patch("user.USER_WRITE_LOCK", lock),
+        patch("utils.money.stock_views.USER_WRITE_LOCK", lock),
+        patch("bot.cogs.money.stocks.USERS_DB_PATH", db),
+        patch("bot.cogs.money.stocks.get_all_prices", hold_read),
+    ):
+        async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+            tasks.create_task(Stocks.stockmarket.callback(Mock(), ctx))
+            await reading.wait()
+            try:
+                await view.confirm.callback(interaction)
+            finally:
+                release.set()
+    interaction.response.defer.assert_awaited_once()
+    assert get_user_stocks(db, uid) == [("Karma", 1, 5)]
+    assert User.from_db(uid).money == 99_995
 
 
 class TestEnsureStocksTables:
@@ -337,6 +442,51 @@ class TestStockTransactions:
         saved = User.from_db(uid)
         assert saved.money == user.money == 45
         assert saved.message_count == 1 and not user.dirty
+
+    async def test_retirement_acknowledges_before_waiting_for_autosave(
+        self, funded_user: tuple,
+    ) -> None:
+        db, uid, name = funded_user
+        assert buy_stock(db, uid, name, "Karma", 1)[0]
+        ctx = Mock(author=Mock(id=uid), send=AsyncMock(), defer=AsyncMock())
+        acknowledged = asyncio.Event()
+        ctx.defer.side_effect = acknowledged.set
+        lock = asyncio.Lock()
+        with (
+            patch("bot.cogs.misc.admin.USERS_DB_PATH", db),
+            patch("bot.cogs.misc.admin.USER_WRITE_LOCK", lock),
+        ):
+            async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+                async with lock:
+                    admin = Admin(Mock(admin_id=uid))
+                    tasks.create_task(Admin.retire_stock.callback(admin, ctx, "Karma"))
+                    await acknowledged.wait()
+                    assert get_user_stocks(db, uid) == [("Karma", 1, 5)]
+        ctx.send.assert_awaited_once()
+        assert get_user_stocks(db, uid) == []
+        assert User.from_db(uid).money == 100_000
+
+    async def test_confirmation_acknowledges_during_database_lock_handoff(self) -> None:
+        lock = type(user_module.USER_WRITE_LOCK)()
+        interaction = AsyncMock()
+        execute = Mock(return_value=(True, "Bought"))
+        view = ConfirmView("Buy", "Karma", 1, 5, execute)
+        entered = asyncio.Event()
+
+        async def queued_write():
+            entered.set()
+            async with lock:
+                interaction.response.defer.assert_awaited_once()
+                execute.assert_not_called()
+
+        with patch("utils.money.stock_views.USER_WRITE_LOCK", lock):
+            async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+                async with lock:
+                    tasks.create_task(queued_write())
+                    await entered.wait()
+                # The queued writer has the permit but has not resumed yet.
+                await view.confirm.callback(interaction)
+        execute.assert_called_once_with(1)
 
     async def test_retirement_reports_database_failure(self, funded_user: tuple) -> None:
         db, uid, name = funded_user

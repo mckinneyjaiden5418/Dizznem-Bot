@@ -294,7 +294,7 @@ class DizznemBot(commands.Bot):
 
         user_id: int = message.author.id
         username: str = message.author.name
-        user: User = User.create_if_not_exists(user_id=user_id, username=username)
+        user: User = await User.get_or_create(user_id=user_id, username=username)
         user.message_count += 1
 
         if user.level_up_if_able():

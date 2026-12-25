@@ -6,6 +6,7 @@ from collections.abc import Callable
 from discord import ButtonStyle, Color, Embed, Interaction, Message
 from discord.ui import Button, Modal, TextInput, View, button
 from log import logger
+from user import USER_WRITE_LOCK
 
 
 class AmountModal(Modal, title="Enter Amount"):
@@ -121,8 +122,12 @@ class ConfirmView(View):
         self.stop()
         success: bool
         message: str
+        deferred = USER_WRITE_LOCK.locked()
+        if deferred:
+            await interaction.response.defer()
         try:
-            success, message = self.execute_fn(self.quantity)
+            async with USER_WRITE_LOCK:
+                success, message = self.execute_fn(self.quantity)
         except sqlite3.Error:
             logger.exception("Stock trade failed")
             success, message = False, "Could not save your trade. Please try again."
@@ -136,7 +141,10 @@ class ConfirmView(View):
             color=color,
             description=message,
         )
-        await interaction.response.edit_message(embed=embed, view=None)
+        if deferred:
+            await interaction.edit_original_response(embed=embed, view=None)
+        else:
+            await interaction.response.edit_message(embed=embed, view=None)
 
     @button(label="Cancel", style=ButtonStyle.red)
     async def cancel(self, interaction: Interaction, _: Button) -> None:

@@ -7,6 +7,7 @@ from discord import Color, Embed, Member
 from discord.ext import commands
 from log import logger  # noqa: F401
 from user import User
+from utils.general import get_command_user, wait_for_autosave
 from utils.misc.leaderboard import (
     USERS_DB_PATH,
     build_leaderboard_embed,
@@ -57,7 +58,7 @@ class UserInfo(commands.Cog):
         avatar_url: str = (
             member.display_avatar.url if member else ctx.author.display_avatar.url
         )
-        user: User = User.create_if_not_exists(user_id=user_id, username=username)
+        user: User = await get_command_user(ctx, user_id=user_id, username=username)
 
         level: int = user.level
         message_count: int = user.message_count
@@ -136,7 +137,8 @@ class UserInfo(commands.Cog):
             member.display_avatar.url if member else ctx.author.display_avatar.url
         )
 
-        user: User = User.create_if_not_exists(user_id=user_id, username=username)
+        await wait_for_autosave(ctx)
+        user: User = await get_command_user(ctx, user_id=user_id, username=username)
 
         level: int = user.level
         message_count: int = user.message_count
