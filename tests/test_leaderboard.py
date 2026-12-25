@@ -47,12 +47,14 @@ def test_leaderboard_and_profile_share_tied_ranks(db: Path, category: str) -> No
     with sqlite3.connect(db) as conn:
         conn.executemany(
             "INSERT INTO users (id, name, money, prestige, level) VALUES (?, ?, ?, ?, ?)",
-            [(2, "Bob", 5, 2, 4), (1, "Alice", 5, 2, 4), (3, "Carol", 1, 0, 1)],
+            [(2, "Bob", 5, 2, 4), (1, "Alice", 5, 2, 4),
+             (3, "Carol", 1, 1, 1), (4, "Dan", 0, 0, 0)],
         )
 
     description = leaderboard.build_leaderboard_embed(category).description
     assert description is not None
-    expected = [(1, "Alice", 1), (2, "Bob", 1), (3, "Carol", 3)]
+    expected = [(1, "Alice", 1), (2, "Bob", 1), (3, "Carol", 3), (4, "Dan", 4)]
+    assert [m for m in description if m in "🥇🥈🥉"] == ["🥇", "🥇", "🥉"]
     for line, (uid, name, rank) in zip(description.splitlines(), expected, strict=True):
         assert line.startswith(f"`{rank}.` **{name}**")
         assert leaderboard.get_all_ranks(db, uid)[category] == rank
@@ -130,6 +132,7 @@ async def test_discord_rankings_run_off_event_loop(
     await cog.leaderboard.callback(cog, ctx)
     response = ctx.send.await_args.kwargs
     assert response["embed"].description.startswith("`1.` **Alice**")
+    assert response["embed"].description.splitlines()[1].endswith("🥈")
     view = response["view"]
     interaction = AsyncMock()
     with patch.object(type(view.select_category), "values", ["networth"]):

@@ -5,7 +5,7 @@ from decimal import Decimal, Inexact, localcontext
 from typing import Final
 
 from bot.bot import DizznemBot
-from discord import Asset, Color, Embed, Member, Message
+from discord import Color, Embed, Member, Message
 from discord.ext import commands
 from log import logger  # noqa: F401
 from user import User
@@ -217,32 +217,28 @@ class Money(commands.Cog):
             ctx (commands.Context): Context.
             member (Member | None): Member if mentioned.
         """
-        user_id: int = member.id if member else ctx.author.id
-        username: str = member.name if member else ctx.author.name
-        display_name: str = member.display_name if member else ctx.author.display_name
-        avatar: Asset | None = member.avatar if member else ctx.author.avatar
-
-        user: User = await get_command_user(ctx, user_id=user_id, username=username)
+        target = member or ctx.author
+        user = await get_command_user(ctx, user_id=target.id, username=target.name)
         await wait_for_autosave(ctx)
         total_networth: float = get_net_worth(user=user, db_path=USERS_DB_PATH)
         stock_value: float = total_networth - user.money
 
         embed: Embed = Embed(
-            title="Net Worth",
+            title=f"📊 {target.display_name}'s Net Worth",
             color=Color.og_blurple(),
-            description=f"${format_number(number=total_networth)}",
+            description=f"## ${format_number(total_networth)}",
         )
         embed.add_field(
-            name="Balance",
-            value=f"${format_number(number=user.money)}",
+            name="💰 Balance",
+            value=f"**${format_number(user.money)}**",
             inline=True,
         )
         embed.add_field(
-            name="Stocks",
-            value=f"${format_number(number=stock_value)}",
+            name="📈 Stocks",
+            value=f"**${format_number(stock_value)}**",
             inline=True,
         )
-        embed.set_author(name=display_name, icon_url=avatar)
+        embed.set_thumbnail(url=target.display_avatar.url)
 
         await ctx.send(embed=embed)
 

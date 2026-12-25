@@ -9,6 +9,10 @@
 - Prestige 1 unlocks Royal Gold. Buy Galaxy once for $50,000,000 in `$store` and keep it through prestige resets. Equip either theme from your profile dropdown.
 - `$nationalday` and `/nationalday` list today's national days and major U.S. holidays using Eastern Time.
 
+### Changed
+
+- Leaderboards now show medals for the top three ranks, including ties. Net worth and portfolio totals stand out, and stock prices appear above their percentage changes since market open.
+
 ### Fixed
 
 - Balances that round to zero now display as `$0` instead of `$-0`.
