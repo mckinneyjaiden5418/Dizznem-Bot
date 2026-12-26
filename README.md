@@ -144,7 +144,32 @@ python3 main.py
 | `$inspiration` | Get an inspirational quote |
 | `$count` | Increment the server count |
 | `$tictactoe <user>` | Challenge someone to Tic-Tac-Toe |
+| `$krillion` | Start or resume private daily trivia and see the server's top 10 |
 | `$steal <user>` | Attempt to steal money from another user |
+
+### Krillion
+
+Use `$krillion` or `/krillion` in a server and select **Start or resume**. Everyone
+gets the same five original prompts. Answers are private. Rarer valid answers
+earn 2, 4, 6, 8 or 10 points. Misses and skips earn zero. Finish all five rounds
+to earn $5,000 per point (up to $250,000) and appear in that server's standings.
+One entry per account across servers resets at midnight Eastern. Run the command
+again to refresh the board or resume after the buttons expire.
+
+The 1,000 questions rotate every 200 days. Each day includes geography or nature,
+science or wordplay, food or everyday life, games or culture, and a creative prompt.
+Community rounds include ABA, Rogue Lineage, Deepwoken and Dizznem Bot.
+
+To edit the [question bank](python/utils/misc/krillion_questions.json), keep
+200 rows per topic. Each row contains the prompt and five lists of answers
+from common to rare. Put alternate spellings in the same list. Row order sets
+the schedule, so edit in place to preserve the rotation.
+
+Rankings are estimates. The bot checks a curated answer bank and cached ratings
+first. For unknown answers it sends the prompt and answer to DeepSeek using
+`AI_API_KEY`, without Discord identifiers. Cached ratings use a hash of the
+normalized answer. If the judge is unavailable you can retry or skip. This is
+an independent game with no connection to the official Krillion service.
 
 ### Admin Commands
 

@@ -4,6 +4,7 @@
 
 ### Added
 
+- Play `$krillion` or `/krillion` for five private rounds a day from 1,000 prompts on a 200-day rotation. Earn money for rare answers and compare scores on your server's daily board.
 - `$profile` and `/profile` now show a profile card. Choose from eight free colors on your own card and the bot remembers your choice.
 - Use `$profileclassic` or `/profileclassic` to see the original profile embed for yourself or another member.
 - Prestige 1 unlocks Royal Gold. Buy Galaxy once for $50,000,000 in `$store` and keep it through prestige resets. Equip either theme from your profile dropdown.
