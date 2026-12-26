@@ -1,20 +1,20 @@
 # Dizznem Bot Changelog
 
-## [Unreleased]
+## [2.4.0] 2026-12-25
 
 ### Added
 
-- The bot admin can start a fresh challenge and reopen payouts across all servers with `$resetkrillion` or `/resetkrillion`. The board keeps the real Eastern date.
-- Play `$krillion` or `/krillion` for five private 30-second rounds from 1,000 prompts on a 200-challenge rotation. Earn money for rare answers and compare scores on your server's board.
-- `$profile` and `/profile` now show a profile card. Choose from eight free colors on your own card and the bot remembers your choice.
-- Use `$profileclassic` or `/profileclassic` to see the original profile embed for yourself or another member.
+- `$krillion` to earn money for rare answers to questions and compare scores on the leaderboard. It's krillion.
+- `$resetkrillion` allows admins can reset krillion for everyone. 
+- `$profile` now shows a profile card. Choose from eight free colors on your own card and the bot remembers your choice.
 - Prestige 1 unlocks Royal Gold. Buy Galaxy once for $50,000,000 in `$store` and keep it through prestige resets. Equip either theme from your profile dropdown.
-- `$nationalday` and `/nationalday` list today's national days and major U.S. holidays using Eastern Time.
+- Use `$profileclassic` to see the original profile embed for yourself or another member.
+- `$nationalday` lists today's national days and major U.S. holidays using Eastern Time.
 
 ### Changed
 
 - AI chat and `$summarize` now use DeepSeek Flash with the existing API key. Invalid replies produce a friendly error without logging the provider's response.
-- Leaderboards now show medals for the top three ranks, including ties. Net worth and portfolio totals stand out, and stock prices appear above their percentage changes since market open.
+- Leaderboards now show medals for the top three ranks, including ties. Net worth and portfolio totals stand out, and stock prices appear above their percentage changes since market open. Basically I just improved the visuals for these commands.
 
 ### Fixed
 
@@ -23,7 +23,7 @@
 - Simultaneous `$aba` or `$rogue` requests now share one wiki cache refresh per game when data is missing or expired.
 - Leaderboards and profiles now share ranks for ties (1, 1, 3). Missing users stay unranked, and net worth rankings load holdings in one query.
 - Stock purchases, sales and retirements now save balances and shares together. Failed trades leave both unchanged, and buy and sell orders require positive whole shares.
-- Money commands reject non-finite amounts. `$give` and `$transfer` leave both balances unchanged if the payment cannot be applied accurately.
+- Money commands reject non-finite amounts. `$give` and `$transfer` leave both balances unchanged if the payment cannot be applied accurately. Fun fact: this bug breaks everything (corrupts user data)! So good thing no one found it before I did.
 - The store now checks your current balance when you submit a quote, inspirational message or question of the day. Invalid quotes no longer cost you money.
 
 ## [2.3.2] - 2026-11-06
