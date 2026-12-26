@@ -63,6 +63,11 @@ def init_db() -> None:
         )
 
         conn.executescript("""
+            CREATE TABLE IF NOT EXISTS krillion_clock (
+                id INTEGER PRIMARY KEY CHECK(id = 1),
+                extra_days INTEGER NOT NULL
+            );
+            INSERT OR IGNORE INTO krillion_clock VALUES (1, 0);
             CREATE TABLE IF NOT EXISTS krillion_scores (
                 day TEXT, player INTEGER, guild INTEGER, rounds INTEGER, score INTEGER,
                 PRIMARY KEY (day, player)

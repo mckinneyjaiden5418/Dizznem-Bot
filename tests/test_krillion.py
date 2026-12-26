@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 import user
+from bot.cogs.misc.admin import Admin
 from bot.cogs.misc.games import Games
 from utils.misc import krillion as k
 from utils.misc import krillion_views as views
@@ -21,7 +22,7 @@ START = k.Game(DAY, 123, 456)
 @pytest.fixture
 def bot(users_db, monkeypatch):
     monkeypatch.setattr(k, "today", lambda: DAY)
-    monkeypatch.setattr(views, "today", lambda: DAY)
+
     monkeypatch.setattr(user, "USER_WRITE_LOCK", asyncio.BoundedSemaphore(1))
     monkeypatch.setattr(
         k.ai, "complete", Mock(side_effect=AssertionError("Unexpected judge call"))
@@ -96,22 +97,22 @@ async def test_daily_award_once(bot, tier):
     account = user.User.create_if_not_exists(123, "player")
     account.money = 23.25
     almost = await play(bot, [tier] * 4)
-    assert k.load(START) == almost
-    assert not k.standings(DAY, 456)
+    assert k.load(123, 456) == almost
+    assert k.standings(456) == (DAY, [])
     assert account.money == 23.25
     account.money += 10
     final = await play(bot, [tier], almost)
-    assert k.standings(DAY, 456) == [(123, tier * 10)]
+    assert k.standings(456) == (DAY, [(123, tier * 10)])
     assert account.money == 33.25 + tier * 50_000
     if tier:
         assert user.User.from_db(123).money == account.money
     user.USER_CACHE.clear()
-    assert k.load(START) == final
+    assert k.load(123, 456) == final
     with pytest.raises(k.GameError):
         await k.submit(almost, "another", "player", bot)
     with pytest.raises(k.GameError):
         await k.submit(k.Game(DAY, 123, 999), None, "player", bot)
-    assert not k.standings(DAY, 999)
+    assert k.standings(999) == (DAY, [])
 
 
 async def test_failed_credit_rolls_back(bot, users_db):
@@ -123,7 +124,7 @@ async def test_failed_credit_rolls_back(bot, users_db):
                         BEGIN SELECT RAISE(ABORT, 'fail'); END""")
     with pytest.raises(sqlite3.IntegrityError):
         await k.submit(almost, None, "player", bot)
-    assert k.load(START) == almost
+    assert k.load(123, 456) == almost
     assert account.money == original
     with sqlite3.connect(users_db) as conn:
         conn.execute("DROP TRIGGER reject")
@@ -170,13 +171,15 @@ async def test_retry_and_reset(bot, monkeypatch):
     monkeypatch.setattr(k.ai, "complete", remote)
     with pytest.raises(k.GameError):
         await k.submit(START, "new term", "player", bot)
-    assert k.load(START) == START
+    assert k.load(123, 456) == START
     state, tier = await k.submit(START, "new term", "player", bot)
     assert tier == 3 and state.score == 6
     monkeypatch.setattr(k, "today", lambda: DAY + timedelta(days=1))
     with pytest.raises(k.GameError):
         await k.submit(state, None, "player", bot)
-    assert k.load(START) == state
+    monkeypatch.setattr(k, "today", lambda: DAY)
+    assert k.load(123, 456) == state
+    monkeypatch.setattr(k, "today", lambda: DAY + timedelta(days=1))
     await play(bot, [0], k.Game(k.today(), 123, 999))
 
 
@@ -191,7 +194,8 @@ async def test_board_limits_and_ties(bot, users_db):
     assert len(lines) == 10
     assert [line.split()[0] for line in lines[:3]] == ["**1.**", "**1.**", "**3.**"]
     assert "<@10>" in lines[-1]
-    assert not k.standings(DAY + timedelta(days=1), 456)
+    k.advance_day()
+    assert k.standings(456) == (DAY + timedelta(days=1), [])
 
 
 async def test_private_round(bot):
@@ -216,10 +220,10 @@ async def test_private_round(bot):
     interaction.user.id = 222
     assert not await view.interaction_check(interaction)
     await views.respond(interaction, START, None)
-    assert k.load(START) == START
+    assert k.load(123, 456) == START
     interaction.user.id = 123
     await views.respond(interaction, START, example(START, 5))
-    assert k.load(START).score == 10
+    assert k.load(123, 456).score == 10
     assert interaction.edit_original_response.await_args.kwargs["view"].game.rounds == 1
 
 
@@ -227,7 +231,7 @@ async def test_private_round(bot):
 async def test_reject_invalid_answer_before_scoring(bot, raw):
     with pytest.raises(k.GameError):
         await k.submit(START, raw, "player", bot)
-    assert k.load(START) == START
+    assert k.load(123, 456) == START
 
 
 async def test_no_key_still_allows_local_play(bot):
@@ -247,7 +251,8 @@ async def test_rollover_while_judging(bot, monkeypatch):
     monkeypatch.setattr(k.ai, "complete", judge)
     with pytest.raises(k.GameError):
         await k.submit(almost, "late entry", "player", bot)
-    assert k.load(START) == almost
+    monkeypatch.setattr(k, "today", lambda: DAY)
+    assert k.load(123, 456) == almost
     assert user.User.from_db(123).money == 0
 
 
@@ -264,3 +269,58 @@ async def test_judge_outage_shared_then_retry(bot, monkeypatch):
     remote.assert_called_once()
     assert await k.rate(prompt, "new answer", bot) == 4
     assert remote.call_count == 2
+
+
+async def test_reset_admin_only_and_new_payout(bot, users_db, monkeypatch):
+    bot.admin_id = 42
+    ctx = SimpleNamespace(
+        author=SimpleNamespace(id=123), send=AsyncMock(), defer=AsyncMock()
+    )
+    reset = Admin.reset_krillion.callback
+    admin = Admin(bot)
+    await play(bot, [5] * 5)
+    await reset(admin, ctx)
+    assert k.standings(456) == (DAY, [(123, 50)])
+    ctx.send.assert_awaited_once()
+    ctx.author.id = 42
+    await reset(admin, ctx)
+    tomorrow = DAY + timedelta(days=1)
+    assert k.standings(456) == (tomorrow, [])
+    assert k.standings(999) == (tomorrow, [])
+    assert user.User.from_db(123).money == 250_000
+    user.init_db()
+    fresh = k.load(123, 999)
+    assert fresh == k.Game(tomorrow, 123, 999)
+    assert prompts(tomorrow)[0] in views.panel(fresh)["embed"].description
+    await play(bot, [1] * 5, fresh)
+    assert user.User.from_db(123).money == 300_000
+    with sqlite3.connect(users_db) as conn:
+        assert conn.execute(
+            "SELECT score FROM krillion_scores ORDER BY day"
+        ).fetchall() == [(50,), (10,)]
+    monkeypatch.setattr(k, "today", lambda: tomorrow)
+    assert k.load(123, 456) == k.Game(DAY + timedelta(days=2), 123, 456)
+
+
+async def test_manual_reset_during_last_answer(bot, monkeypatch):
+    almost = await play(bot, [5] * 4)
+
+    async def advance_while_waiting(*args):
+        day = await user.run_db_worker(k.advance_day)
+        fresh, _ = await k.submit(k.Game(day, 123, 456), None, "player", bot)
+        assert fresh.rounds == 1
+        return 5
+
+    monkeypatch.setattr(k, "rate", advance_while_waiting)
+    with pytest.raises(k.GameError):
+        await k.submit(almost, "pending", "player", bot)
+    assert user.User.from_db(123).money == 0
+    assert k.load(123, 456).rounds == 1
+    with pytest.raises(k.GameError):
+        await k.submit(START, None, "player", bot)
+
+
+async def test_multiple_advances_do_not_lose_days(bot):
+    days = await asyncio.gather(*(user.run_db_worker(k.advance_day) for _ in range(5)))
+    assert sorted(days) == [DAY + timedelta(days=i) for i in range(1, 6)]
+    assert k.load(123, 456).day == max(days)

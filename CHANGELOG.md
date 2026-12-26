@@ -4,6 +4,7 @@
 
 ### Added
 
+- The bot admin can advance Krillion to the next game day across all servers with `$resetkrillion` or `/resetkrillion`.
 - Play `$krillion` or `/krillion` for five private rounds a day from 1,000 prompts on a 200-day rotation. Earn money for rare answers and compare scores on your server's daily board.
 - `$profile` and `/profile` now show a profile card. Choose from eight free colors on your own card and the bot remembers your choice.
 - Use `$profileclassic` or `/profileclassic` to see the original profile embed for yourself or another member.

@@ -13,7 +13,6 @@ from utils.misc.krillion import (
     load,
     standings,
     submit,
-    today,
 )
 from utils.misc.krillion_questions import prompts
 from utils.numbers import format_number
@@ -23,8 +22,7 @@ BUSY = "Could not save or load your dive. Run /krillion to resume."
 
 async def board(guild: int) -> discord.Embed:
     """Public standings never contain any answers or prompts."""
-    day = today()
-    rows = await user.run_db_worker(standings, day, guild)
+    day, rows = await user.run_db_worker(standings, guild)
     lines = []
     previous = None
     for index, (player, score) in enumerate(rows, 1):
@@ -33,16 +31,16 @@ async def board(guild: int) -> discord.Embed:
         lines.append(f"**{rank}.** <@{player}> · **{score}** points")
         previous = score
     embed = discord.Embed(
-        title=f"🌊 Krillion • {day:%b %d}",
+        title=f"🌊 Krillion • Game day {day:%b %d, %Y}",
         description=(
             f"Give uncommon answers to {ROUNDS} private prompts. Score 2–10 points per hit. "
             f"Earn **${format_number(RATE)} per point** when you finish.\n\n"
-            "One entry across all servers per day. Unrecognized answers go to DeepSeek for scoring."
+            "One entry across all servers per game day. Unrecognized answers go to DeepSeek for scoring."
         ),
         color=0x087E99,
     )
     embed.add_field(
-        name="Today's top 10", value="\n".join(lines) or "Be the first to finish!"
+        name="Current top 10", value="\n".join(lines) or "Be the first to finish!"
     )
     embed.set_footer(text="Resets at midnight Eastern • Run /krillion to refresh")
     return embed
@@ -53,7 +51,7 @@ def panel(game: Game, feedback: str = "") -> dict:
     done = game.rounds == ROUNDS
     if done:
         title = "🐚 Dive complete"
-        body = f"Today's payout • **${format_number(game.score * RATE)}**\nRun /krillion to refresh the standings."
+        body = f"Game day payout • **${format_number(game.score * RATE)}**\nRun /krillion to refresh the standings."
     else:
         title = f"🤿 Round {game.rounds + 1} of {ROUNDS}"
         body = f"**{prompts(game.day)[game.rounds]}**\nSubmit one answer. Skipping scores zero."
@@ -75,8 +73,9 @@ class Lobby(discord.ui.View):
     ) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            game = Game(today(), interaction.user.id, interaction.guild_id)
-            state = await user.run_db_worker(load, game)
+            state = await user.run_db_worker(
+                load, interaction.user.id, interaction.guild_id
+            )
             await interaction.edit_original_response(**panel(state))
         except (GameError, sqlite3.Error) as exc:
             await interaction.edit_original_response(

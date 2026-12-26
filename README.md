@@ -153,8 +153,14 @@ Use `$krillion` or `/krillion` in a server and select **Start or resume**. Every
 gets the same five original prompts. Answers are private. Rarer valid answers
 earn 2, 4, 6, 8 or 10 points. Misses and skips earn zero. Finish all five rounds
 to earn $5,000 per point (up to $250,000) and appear in that server's standings.
-One entry per account across servers resets at midnight Eastern. Run the command
+One entry per account across servers is allowed per game day. Run the command
 again to refresh the board or resume after the buttons expire.
+
+Krillion advances at midnight Eastern. The configured bot admin can also use
+`$resetkrillion` or `/resetkrillion` to advance one extra game day immediately
+across all servers. This closes unfinished dives and opens a fresh leaderboard
+and payout for everyone. Past scores and balances are preserved. The advance
+survives restarts and the next midnight still moves forward one game day.
 
 The 1,000 questions rotate every 200 days. Each day includes geography or nature,
 science or wordplay, food or everyday life, games or culture, and a creative prompt.
@@ -177,6 +183,7 @@ an independent game with no connection to the official Krillion service.
 | `$addmoney <user> <amount>` | Add amount to user's balance |
 | `$retirestock <stock>` | Force-liquidate a stock |
 | `$resetcooldown <cooldown>` | Reset a given cooldown |
+| `$resetkrillion` | Advance Krillion one game day on all servers |
 
 ---
 

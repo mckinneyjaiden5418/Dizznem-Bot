@@ -8,7 +8,7 @@ import sqlite3
 import unicodedata
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import user
@@ -27,7 +27,7 @@ estimate how often people would think of this answer for this prompt. Use 1 for
 very common, 2 familiar, 3 uncommon, 4 rare, 5 exceptionally obscure. A typo
 or alternate name never increases rarity."""
 _ratings: dict[tuple[str, bytes], asyncio.Task[int]] = {}
-_active: set[int] = set()
+_active: set[tuple[date, int]] = set()
 
 
 class GameError(Exception):
@@ -38,6 +38,21 @@ def today() -> date:
     return datetime.now(ZoneInfo("America/New_York")).date()
 
 
+def _game_day(conn: sqlite3.Connection) -> date:
+    """Keep midnight Eastern rollovers in addition to manual advances."""
+    (extra_days,) = conn.execute(
+        "SELECT extra_days FROM krillion_clock WHERE id=1"
+    ).fetchone()
+    return today() + timedelta(days=extra_days)
+
+
+def advance_day() -> date:
+    """Advance the global schedule without deleting past results or ratings."""
+    with closing(sqlite3.connect(user.DB_PATH)) as conn, conn:
+        conn.execute("UPDATE krillion_clock SET extra_days=extra_days+1 WHERE id=1")
+        return _game_day(conn)
+
+
 @dataclass(frozen=True)
 class Game:
     day: date
@@ -45,10 +60,6 @@ class Game:
     guild: int
     rounds: int = 0
     score: int = 0
-
-    def check(self) -> None:
-        if self.day != today() or self.rounds >= ROUNDS:
-            raise GameError("This dive has ended. Run /krillion for today's results.")
 
 
 def _load(conn: sqlite3.Connection, game: Game) -> Game:
@@ -60,20 +71,22 @@ def _load(conn: sqlite3.Connection, game: Game) -> Game:
         return Game(game.day, game.player, game.guild)
     if row[0] != game.guild:
         raise GameError(
-            "You already entered today. Return to the server where you started."
+            "You already entered this game day. Return to the server where you started."
         )
     return Game(game.day, game.player, *row)
 
 
-def load(game: Game) -> Game:
+def load(player: int, guild: int) -> Game:
+    """Start or resume the current game for this player."""
     with closing(sqlite3.connect(user.DB_PATH)) as conn:
-        return _load(conn, game)
+        return _load(conn, Game(_game_day(conn), player, guild))
 
 
-def standings(day: date, guild: int) -> list[tuple[int, int]]:
+def standings(guild: int) -> tuple[date, list[tuple[int, int]]]:
     """Read only completed scores from this server, including true zero scores."""
     with closing(sqlite3.connect(user.DB_PATH)) as conn:
-        return conn.execute(
+        day = _game_day(conn)
+        return day, conn.execute(
             """SELECT player, score FROM krillion_scores
                WHERE day=? AND guild=? AND rounds=? ORDER BY score DESC, player LIMIT 10""",
             (day.isoformat(), guild, ROUNDS),
@@ -165,8 +178,7 @@ def _record(game: Game, tier: int, account: user.User) -> Game:
     """Recheck under SQLite's writer lock and commit the final payout with the score."""
     with closing(sqlite3.connect(user.DB_PATH, timeout=0)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
-        game.check()
-        if _load(conn, game) != game:
+        if game.day != _game_day(conn) or _load(conn, game) != game:
             raise GameError("That round is closed. Run /krillion to resume.")
         result = Game(
             game.day, game.player, game.guild, game.rounds + 1, game.score + tier * 2
@@ -195,12 +207,15 @@ def _record(game: Game, tier: int, account: user.User) -> Game:
 
 async def submit(game: Game, answer: str | None, name: str, bot) -> tuple[Game, int]:
     """Skip with None. Never keep the database locked during a model request."""
-    if game.player in _active:
+    entry = (game.day, game.player)
+    if entry in _active:
         raise GameError("Your previous answer is still being scored.")
-    _active.add(game.player)
+    _active.add(entry)
     try:
-        game.check()
-        if await user.run_db_worker(load, game) != game:
+        if (
+            game.rounds >= ROUNDS
+            or await user.run_db_worker(load, game.player, game.guild) != game
+        ):
             raise GameError("That round is closed. Run /krillion to resume.")
         prompt = prompts(game.day)[game.rounds]
         tier = 0 if answer is None else await rate(prompt, answer, bot)
@@ -208,4 +223,4 @@ async def submit(game: Game, answer: str | None, name: str, bot) -> tuple[Game, 
         async with user.USER_WRITE_LOCK:
             return _record(game, tier, account), tier
     finally:
-        _active.remove(game.player)
+        _active.remove(entry)
