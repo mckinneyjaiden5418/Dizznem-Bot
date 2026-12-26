@@ -147,39 +147,6 @@ python3 main.py
 | `$krillion` | Start or resume private daily trivia and see the server's top 10 |
 | `$steal <user>` | Attempt to steal money from another user |
 
-### Krillion
-
-Use `$krillion` or `/krillion` in a server and select **Start or resume**. Everyone
-gets the same five original prompts. Answers are private. Rarer valid answers
-earn 2, 4, 6, 8 or 10 points. Misses and skips earn zero. Finish all five rounds
-to earn $5,000 per point (up to $250,000) and appear in that server's standings.
-You get **30 seconds per question** from the time it opens, including typing
-your answer. Reopening the game keeps the same deadline. Late answers earn
-zero. After a timeout, click a button or resume to move on. Only the visible
-question expires while you are away. Judging time does not count against you.
-Each account gets one entry across servers per challenge.
-
-Krillion advances at midnight Eastern. The configured bot admin can also use
-`$resetkrillion` or `/resetkrillion` to start five fresh questions immediately
-across all servers. This closes unfinished dives and opens a fresh leaderboard
-and payout for everyone. Past scores and balances are preserved. The board
-always shows the real Eastern date, and the next midnight starts another set.
-
-The 1,000 questions rotate every 200 challenges. Each set includes geography or nature,
-science or wordplay, food or everyday life, games or culture, and a creative prompt.
-Community rounds include ABA, Rogue Lineage, Deepwoken and Dizznem Bot.
-
-To edit the [question bank](python/utils/misc/krillion_questions.json), keep
-200 rows per topic. Each row contains the prompt and five lists of answers
-from common to rare. Put alternate spellings in the same list. Row order sets
-the schedule, so edit in place to preserve the rotation.
-
-Rankings are estimates. The bot checks a curated answer bank and cached ratings
-first. For unknown answers it sends the prompt and answer to DeepSeek using
-`AI_API_KEY`, without Discord identifiers. Cached ratings use a hash of the
-normalized answer. If the judge is unavailable you can retry before the deadline or skip. This is
-an independent game with no connection to the official Krillion service.
-
 ### Admin Commands
 
 | `$setmoney <user> <amount>` | Set a user's balance to amount |
