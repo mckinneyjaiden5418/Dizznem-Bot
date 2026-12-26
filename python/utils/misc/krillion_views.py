@@ -1,12 +1,15 @@
 """Shared standings and private, resumable Krillion controls."""
 
 import sqlite3
+from math import ceil
+from time import time
 
 import discord
 import user
 from utils.misc.krillion import (
     LABELS,
     RATE,
+    ROUND_SECONDS,
     ROUNDS,
     Game,
     GameError,
@@ -31,11 +34,12 @@ async def board(guild: int) -> discord.Embed:
         lines.append(f"**{rank}.** <@{player}> · **{score}** points")
         previous = score
     embed = discord.Embed(
-        title=f"🌊 Krillion • Game day {day:%b %d, %Y}",
+        title=f"🌊 Krillion • {day:%b %d, %Y}",
         description=(
-            f"Give uncommon answers to {ROUNDS} private prompts. Score 2–10 points per hit. "
+            f"Give uncommon answers to {ROUNDS} private prompts. **{ROUND_SECONDS} seconds each.** "
+            "Score 2–10 points per hit. "
             f"Earn **${format_number(RATE)} per point** when you finish.\n\n"
-            "One entry across all servers per game day. Unrecognized answers go to DeepSeek for scoring."
+            "One entry across all servers per challenge. Unrecognized answers go to DeepSeek for scoring."
         ),
         color=0x087E99,
     )
@@ -51,10 +55,14 @@ def panel(game: Game, feedback: str = "") -> dict:
     done = game.rounds == ROUNDS
     if done:
         title = "🐚 Dive complete"
-        body = f"Game day payout • **${format_number(game.score * RATE)}**\nRun /krillion to refresh the standings."
+        body = f"Payout • **${format_number(game.score * RATE)}**\nRun /krillion to refresh the standings."
     else:
         title = f"🤿 Round {game.rounds + 1} of {ROUNDS}"
-        body = f"**{prompts(game.day)[game.rounds]}**\nSubmit one answer. Skipping scores zero."
+        body = (
+            f"**{prompts(game.day)[game.rounds]}**\n"
+            f"⏳ Deadline <t:{ceil(game.deadline)}:R> • Skips and timeouts score zero.\n"
+            "If time runs out, click either button to continue."
+        )
     embed = discord.Embed(title=title, description=feedback + body, color=0x094A78)
     embed.set_footer(
         text=f"{game.score} points • {'●' * game.rounds}{'○' * (ROUNDS - game.rounds)}"
@@ -76,7 +84,13 @@ class Lobby(discord.ui.View):
             state = await user.run_db_worker(
                 load, interaction.user.id, interaction.guild_id
             )
-            await interaction.edit_original_response(**panel(state))
+            feedback = ""
+            if state.expired(time()):
+                state, _ = await submit(
+                    state, None, interaction.user.name, interaction.client
+                )
+                feedback = "Time's up • +0 points\n\n"
+            await interaction.edit_original_response(**panel(state, feedback))
         except (GameError, sqlite3.Error) as exc:
             await interaction.edit_original_response(
                 content=str(exc) if isinstance(exc, GameError) else BUSY
@@ -90,10 +104,15 @@ async def respond(
     if interaction.user.id != game.player or interaction.guild_id != game.guild:
         await interaction.response.send_message("Open your own dive.", ephemeral=True)
         return
-    await interaction.response.defer()
+    submitted_at = interaction.created_at.timestamp()
     try:
         state, tier = await submit(
-            game, answer, interaction.user.name, interaction.client
+            game,
+            answer,
+            interaction.user.name,
+            interaction.client,
+            submitted_at=submitted_at,
+            acknowledge=interaction.response.defer,
         )
     except (GameError, sqlite3.Error) as exc:
         await interaction.followup.send(
@@ -101,6 +120,8 @@ async def respond(
         )
         return
     label = "Skipped" if answer is None else LABELS[tier]
+    if game.expired(submitted_at):
+        label = "Time's up"
     await interaction.edit_original_response(
         **panel(state, f"{label} • +{tier * 2} points\n\n")
     )
@@ -138,7 +159,10 @@ class Round(discord.ui.View):
     async def answer(
         self, interaction: discord.Interaction, button: discord.ui.Button
     ) -> None:
-        await interaction.response.send_modal(Answer(self.game))
+        if self.game.expired(time()):
+            await respond(interaction, self.game, None)
+        else:
+            await interaction.response.send_modal(Answer(self.game))
 
     @discord.ui.button(label="Skip", style=discord.ButtonStyle.secondary)
     async def skip(

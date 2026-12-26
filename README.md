@@ -153,16 +153,19 @@ Use `$krillion` or `/krillion` in a server and select **Start or resume**. Every
 gets the same five original prompts. Answers are private. Rarer valid answers
 earn 2, 4, 6, 8 or 10 points. Misses and skips earn zero. Finish all five rounds
 to earn $5,000 per point (up to $250,000) and appear in that server's standings.
-One entry per account across servers is allowed per game day. Run the command
-again to refresh the board or resume after the buttons expire.
+You get **30 seconds per question** from the time it opens, including typing
+your answer. Reopening the game keeps the same deadline. Late answers earn
+zero. After a timeout, click a button or resume to move on. Only the visible
+question expires while you are away. Judging time does not count against you.
+Each account gets one entry across servers per challenge.
 
 Krillion advances at midnight Eastern. The configured bot admin can also use
-`$resetkrillion` or `/resetkrillion` to advance one extra game day immediately
+`$resetkrillion` or `/resetkrillion` to start five fresh questions immediately
 across all servers. This closes unfinished dives and opens a fresh leaderboard
-and payout for everyone. Past scores and balances are preserved. The advance
-survives restarts and the next midnight still moves forward one game day.
+and payout for everyone. Past scores and balances are preserved. The board
+always shows the real Eastern date, and the next midnight starts another set.
 
-The 1,000 questions rotate every 200 days. Each day includes geography or nature,
+The 1,000 questions rotate every 200 challenges. Each set includes geography or nature,
 science or wordplay, food or everyday life, games or culture, and a creative prompt.
 Community rounds include ABA, Rogue Lineage, Deepwoken and Dizznem Bot.
 
@@ -174,7 +177,7 @@ the schedule, so edit in place to preserve the rotation.
 Rankings are estimates. The bot checks a curated answer bank and cached ratings
 first. For unknown answers it sends the prompt and answer to DeepSeek using
 `AI_API_KEY`, without Discord identifiers. Cached ratings use a hash of the
-normalized answer. If the judge is unavailable you can retry or skip. This is
+normalized answer. If the judge is unavailable you can retry before the deadline or skip. This is
 an independent game with no connection to the official Krillion service.
 
 ### Admin Commands
@@ -183,7 +186,7 @@ an independent game with no connection to the official Krillion service.
 | `$addmoney <user> <amount>` | Add amount to user's balance |
 | `$retirestock <stock>` | Force-liquidate a stock |
 | `$resetcooldown <cooldown>` | Reset a given cooldown |
-| `$resetkrillion` | Advance Krillion one game day on all servers |
+| `$resetkrillion` | Start a new Krillion challenge on all servers |
 
 ---
 

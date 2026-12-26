@@ -4,8 +4,8 @@
 
 ### Added
 
-- The bot admin can advance Krillion to the next game day across all servers with `$resetkrillion` or `/resetkrillion`.
-- Play `$krillion` or `/krillion` for five private rounds a day from 1,000 prompts on a 200-day rotation. Earn money for rare answers and compare scores on your server's daily board.
+- The bot admin can start a fresh challenge and reopen payouts across all servers with `$resetkrillion` or `/resetkrillion`. The board keeps the real Eastern date.
+- Play `$krillion` or `/krillion` for five private 30-second rounds from 1,000 prompts on a 200-challenge rotation. Earn money for rare answers and compare scores on your server's board.
 - `$profile` and `/profile` now show a profile card. Choose from eight free colors on your own card and the bot remembers your choice.
 - Use `$profileclassic` or `/profileclassic` to see the original profile embed for yourself or another member.
 - Prestige 1 unlocks Royal Gold. Buy Galaxy once for $50,000,000 in `$store` and keep it through prestige resets. Equip either theme from your profile dropdown.

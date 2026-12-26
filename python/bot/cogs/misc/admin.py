@@ -139,22 +139,22 @@ class Admin(commands.Cog):
 
     @commands.hybrid_command(
         name="resetkrillion",
-        description="Advance Krillion one game day for all servers, reopening payouts (admin only).",
+        description="Start a fresh Krillion challenge and reopen payouts across all servers (admin only).",
     )
     async def reset_krillion(self, ctx: commands.Context) -> None:
-        """Close active dives and start the next global game day."""
+        """Close active dives and start a fresh global challenge."""
         if ctx.author.id != self.bot.admin_id:
             await ctx.send("You do not have access to this command.", ephemeral=True)
             return
 
         await ctx.defer()
         try:
-            day = await run_db_worker(advance_day)
+            await run_db_worker(advance_day)
         except sqlite3.Error:
             await ctx.send("Could not advance Krillion. Check /krillion before retrying.")
             return
         await ctx.send(
-            f"🌊 Krillion advanced to game day **{day:%b %d, %Y}** across all servers. "
+            "🌊 Five fresh Krillion questions are ready across all servers. "
             "Previous dives are closed. Everyone can play and earn again with /krillion."
         )
 

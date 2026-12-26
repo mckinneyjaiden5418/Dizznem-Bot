@@ -70,6 +70,7 @@ def init_db() -> None:
             INSERT OR IGNORE INTO krillion_clock VALUES (1, 0);
             CREATE TABLE IF NOT EXISTS krillion_scores (
                 day TEXT, player INTEGER, guild INTEGER, rounds INTEGER, score INTEGER,
+                deadline REAL,
                 PRIMARY KEY (day, player)
             );
             CREATE INDEX IF NOT EXISTS krillion_board
@@ -79,6 +80,11 @@ def init_db() -> None:
                 PRIMARY KEY (prompt, answer_hash)
             );
         """)
+        # Existing dives get their first deadline when the player resumes.
+        if not conn.execute(
+            "SELECT 1 FROM pragma_table_info('krillion_scores') WHERE name='deadline'"
+        ).fetchone():
+            conn.execute("ALTER TABLE krillion_scores ADD COLUMN deadline REAL")
 
     logger.info("Database initialized.")
 
