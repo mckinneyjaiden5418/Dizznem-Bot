@@ -12,8 +12,9 @@ from bot.bot import DizznemBot
 from discord import Color, Embed, Member
 from discord.ext import commands
 from log import logger
-from user import USER_WRITE_LOCK, User
+from user import USER_WRITE_LOCK, User, run_db_worker
 from utils.general import get_command_user
+from utils.misc.krillion import advance_day
 from utils.money.stocks import USERS_DB_PATH, liquidate_stock
 from utils.numbers import convert_money_str, format_number
 
@@ -135,6 +136,27 @@ class Admin(commands.Cog):
         )
 
         await ctx.send(embed=embed)
+
+    @commands.hybrid_command(
+        name="resetkrillion",
+        description="Start a fresh Krillion challenge and reopen payouts across all servers (admin only).",
+    )
+    async def reset_krillion(self, ctx: commands.Context) -> None:
+        """Close active dives and start a fresh global challenge."""
+        if ctx.author.id != self.bot.admin_id:
+            await ctx.send("You do not have access to this command.", ephemeral=True)
+            return
+
+        await ctx.defer()
+        try:
+            await run_db_worker(advance_day)
+        except sqlite3.Error:
+            await ctx.send("Could not advance Krillion. Check /krillion before retrying.")
+            return
+        await ctx.send(
+            "🌊 Five fresh Krillion questions are ready across all servers. "
+            "Previous dives are closed. Everyone can play and earn again with /krillion."
+        )
 
     @commands.hybrid_command(
         name="resetcooldown",

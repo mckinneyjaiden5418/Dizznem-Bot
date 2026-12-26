@@ -21,7 +21,9 @@ Keep the summary under 400 words."""
 DEEPSEEK_MODEL = "deepseek-flash"
 
 
-def _complete(messages: list[dict], api_key: str, subject: str) -> str:
+def complete(
+    messages: list[dict], api_key: str, subject: str, *, max_tokens: int | None = None
+) -> str:
     """Request a final answer without logging messages or provider error bodies."""
     fallback = f"I couldn't generate a {subject} right now. Try again later."
     try:
@@ -32,6 +34,7 @@ def _complete(messages: list[dict], api_key: str, subject: str) -> str:
                 "model": DEEPSEEK_MODEL,
                 "thinking": {"type": "disabled"},
                 "messages": messages,
+                **({"max_tokens": max_tokens} if max_tokens is not None else {}),
             },
             timeout=15,
         )
@@ -64,7 +67,7 @@ def _complete(messages: list[dict], api_key: str, subject: str) -> str:
 
 def get_ai_response(prompt: str, api_key: str, cache: list[dict]) -> str:
     """Answer a prompt with Dizznem's personality and channel history."""
-    return _complete(
+    return complete(
         [
             {"role": "system", "content": SYSTEM_NOTE},
             *cache,
@@ -77,7 +80,7 @@ def get_ai_response(prompt: str, api_key: str, cache: list[dict]) -> str:
 
 def get_ai_summary(message_block: str, api_key: str) -> str:
     """Summarize a chronological block of Discord messages."""
-    return _complete(
+    return complete(
         [
             {"role": "system", "content": SUMMARY_SYSTEM_NOTE},
             {

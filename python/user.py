@@ -62,6 +62,30 @@ def init_db() -> None:
             "(user_id INTEGER, theme TEXT, PRIMARY KEY (user_id, theme))"
         )
 
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS krillion_clock (
+                id INTEGER PRIMARY KEY CHECK(id = 1),
+                extra_days INTEGER NOT NULL
+            );
+            INSERT OR IGNORE INTO krillion_clock VALUES (1, 0);
+            CREATE TABLE IF NOT EXISTS krillion_scores (
+                day TEXT, player INTEGER, guild INTEGER, rounds INTEGER, score INTEGER,
+                deadline REAL,
+                PRIMARY KEY (day, player)
+            );
+            CREATE INDEX IF NOT EXISTS krillion_board
+                ON krillion_scores(day, guild, rounds, score DESC, player);
+            CREATE TABLE IF NOT EXISTS krillion_ratings (
+                prompt TEXT, answer_hash BLOB, tier INTEGER CHECK(tier BETWEEN 0 AND 5),
+                PRIMARY KEY (prompt, answer_hash)
+            );
+        """)
+        # Existing dives get their first deadline when the player resumes.
+        if not conn.execute(
+            "SELECT 1 FROM pragma_table_info('krillion_scores') WHERE name='deadline'"
+        ).fetchone():
+            conn.execute("ALTER TABLE krillion_scores ADD COLUMN deadline REAL")
+
     logger.info("Database initialized.")
 
 

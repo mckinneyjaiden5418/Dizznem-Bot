@@ -144,6 +144,7 @@ python3 main.py
 | `$inspiration` | Get an inspirational quote |
 | `$count` | Increment the server count |
 | `$tictactoe <user>` | Challenge someone to Tic-Tac-Toe |
+| `$krillion` | Start or resume private daily trivia and see the server's top 10 |
 | `$steal <user>` | Attempt to steal money from another user |
 
 ### Admin Commands
@@ -152,6 +153,7 @@ python3 main.py
 | `$addmoney <user> <amount>` | Add amount to user's balance |
 | `$retirestock <stock>` | Force-liquidate a stock |
 | `$resetcooldown <cooldown>` | Reset a given cooldown |
+| `$resetkrillion` | Start a new Krillion challenge on all servers |
 
 ---
 

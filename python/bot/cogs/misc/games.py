@@ -4,6 +4,7 @@ from bot.bot import DizznemBot
 from discord import ButtonStyle, Color, Embed, Interaction, Member, Message
 from discord.ext import commands
 from discord.ui import Button, View
+from utils.misc.krillion_views import Lobby, board
 from utils.misc.tictactoe import get_winner, is_draw
 
 TIC_TAC_TOE_TIMEOUT: int = 300
@@ -133,6 +134,16 @@ class Games(commands.Cog):
             bot: The Dizznem Bot instance.
         """
         self.bot: DizznemBot = bot
+
+    @commands.hybrid_command(name="krillion", description="Play today's rare-answer challenge and see server standings.")
+    @commands.cooldown(1, 5, commands.BucketType.user)
+    async def krillion(self, ctx: commands.Context) -> None:
+        """Open a public lobby with private rounds."""
+        if ctx.guild is None:
+            await ctx.send("Play Krillion in a server.")
+            return
+        await ctx.defer()
+        await ctx.send(embed=await board(ctx.guild.id), view=Lobby(timeout=600))
 
     @commands.hybrid_command(
         name="tictactoe",
