@@ -162,6 +162,8 @@ python3 main.py
 - `DISCORD_BOT_TAG` is the word that triggers the AI chat (e.g. if set to `dizznem`, saying `dizznem what's up` in chat will get a response)
 - Stock prices update automatically when the US market opens each day via Yahoo Finance
 - The AI feature uses the [DeepSeek API](https://platform.deepseek.com)
+- Explicitly @mention the bot to send images or include the message you're replying to. DeepSeek receives up to 2,000 characters from one same-channel reply and up to two JPEG, PNG, GIF or WebP attachments (4 MiB each, current message first). Images use low detail. You can omit the question for a description.
+- Trigger words alone and summaries stay text-only. Links are never fetched. The channel history retains the prompt and answer, without the original images or quoted message.
 
 ---
 
