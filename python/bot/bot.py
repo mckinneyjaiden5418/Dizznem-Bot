@@ -23,6 +23,7 @@ from log import logger
 from user import User, autosave
 from utils.misc.ai import get_ai_response
 from utils.misc.ai_context import mention_content
+from utils.misc.ai_links import LINK
 from utils.numbers import format_duration
 
 if TYPE_CHECKING:
@@ -284,7 +285,10 @@ class DizznemBot(commands.Bot):
             return
 
         async with self.ai_semaphore, message.channel.typing():
-            content = await mention_content(message, prompt) if mentioned else prompt
+            content: str | list[dict] = prompt
+            if mentioned:
+                content = await mention_content(message, prompt, self.ai_api_key)
+                prompt = LINK.sub("[link]", prompt)
             if not content:
                 await message.channel.send(
                     "I couldn't read that. Send text or a JPEG, PNG, GIF or WebP up to 4 MiB."
@@ -299,7 +303,9 @@ class DizznemBot(commands.Bot):
         answer = answer[:2000]
         cache.append({"role": "user", "content": prompt or "[Shared context]"})
         cache.append({"role": "assistant", "content": answer})
-        await message.channel.send(answer, allowed_mentions=AllowedMentions.none())
+        await message.channel.send(
+            answer, allowed_mentions=AllowedMentions.none(), suppress_embeds=mentioned
+        )
 
     async def on_message(self, message: Message) -> None:
         """Handle message events.

@@ -163,7 +163,10 @@ python3 main.py
 - Stock prices update automatically when the US market opens each day via Yahoo Finance
 - The AI feature uses the [DeepSeek API](https://platform.deepseek.com)
 - Explicitly @mention the bot to send images or include the message you're replying to. DeepSeek receives up to 2,000 characters from one same-channel reply and up to two JPEG, PNG, GIF or WebP attachments (4 MiB each, current message first). Images use low detail. You can omit the question for a description.
-- Trigger words alone and summaries stay text-only. Links are never fetched. The channel history retains the prompt and answer, without the original images or quoted message.
+- To ask about a page, @mention the bot and paste a supported HTTPS link or reply to a message containing one. The bot sends the first eligible link (question first) to [DeepSeek Web Fetch](https://api-docs.deepseek.com/guides/fetch/). Up to 4,000 characters of page text go into that turn. Each successful fetch has a separate API cost.
+- Supported public article paths include Wikipedia, Britannica, NASA, arXiv, MDN, Python and [other listed sites](python/utils/misc/ai_links.py). Use a plain ASCII URL up to 512 characters without credentials, ports, query strings, fragments or percent escapes. Shorteners and unlisted hosts are skipped.
+- The bot contacts only DeepSeek for web content. DeepSeek controls DNS and any redirects at the publisher. Only add trusted publishers and article routes to the list. Never include private information in a link.
+- Trigger words alone and summaries stay text-only. Channel history retains the prompt and answer without the original images, quoted message or fetched page body.
 
 ---
 

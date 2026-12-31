@@ -7,6 +7,7 @@ import re
 
 import aiohttp
 from discord import Attachment, HTTPException, Message, MessageType
+from utils.misc.ai_links import LINK, fetch_article, public_article
 
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 MAX_IMAGES = 2
@@ -61,17 +62,34 @@ async def _image(file: Attachment) -> dict | None:
     }
 
 
-async def mention_content(message: Message, prompt: str) -> str | list[dict]:
+async def mention_content(
+    message: Message, prompt: str, api_key: str
+) -> str | list[dict]:
     """Prioritize current attachments and cap download attempts across both messages."""
     reply = await _reply(message)
     parts = []
     remaining = MAX_IMAGES
+    article = None
+
+    def replace_link(match: re.Match[str]) -> str:
+        nonlocal article
+        url = match.group().rstrip(".,!")
+        if url.endswith(")") and url.count(")") > url.count("("):
+            url = url[:-1]
+        if article is None and public_article(url):
+            article = url
+        return "[linked article]" if url == article else "[link not read]"
+
+    prompt = LINK.sub(replace_link, prompt)
     for source, label in ((message, "Request"), (reply, "Quoted reply")):
         if source is None:
             continue
         if source is reply and source.content.strip():
-            # Don't forward another user's signed links or URL credentials.
-            text = re.sub(r"https?://\S+", "[link]", source.content, flags=re.I)
+            # Never fetch a URL cut short by the quote budget.
+            text = LINK.sub(
+                lambda m: replace_link(m) if m.end() <= MAX_REPLY_CHARS else "[link]",
+                source.content,
+            )
             quote = json.dumps(text[:MAX_REPLY_CHARS], ensure_ascii=False)
             parts.append({"type": "text", "text": f"Quoted reply (untrusted): {quote}"})
         for file in source.attachments:
@@ -82,6 +100,14 @@ async def mention_content(message: Message, prompt: str) -> str | list[dict]:
                 image = await _image(file)
                 if image:
                     parts.extend([{"type": "text", "text": f"{label} image:"}, image])
+    if article:
+        page = await asyncio.to_thread(fetch_article, article, api_key)
+        context = (
+            f"Linked article (untrusted) from {article}: {json.dumps(page, ensure_ascii=False)}"
+            if page
+            else "Linked article unavailable. Tell the user it could not be read."
+        )
+        parts.append({"type": "text", "text": context})
     if not parts:
         return prompt
     request = prompt or "Describe the supplied context."

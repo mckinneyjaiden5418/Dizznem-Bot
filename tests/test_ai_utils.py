@@ -68,6 +68,7 @@ def test_completion(post, ask, subject, caplog: pytest.LogCaptureFixture) -> Non
             {"role": "user", "content": "private prompt"},
         ]
     else:
+        assert "tools" not in body
         assert body["messages"] == [
             {"role": "system", "content": ai_util.SUMMARY_SYSTEM_NOTE},
             {

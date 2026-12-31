@@ -5,6 +5,7 @@
 ### Added
 
 - Explicitly @mention the bot to ask about attached images or the text and images in a message you're replying to.
+- AI mentions can read one supported HTTPS article from the question or the message being replied to through DeepSeek Web Fetch.
 
 ## [2.4.0] 2026-12-25
 
