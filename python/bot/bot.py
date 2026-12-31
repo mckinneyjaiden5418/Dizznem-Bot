@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from discord import (
+    AllowedMentions,
     Color,
     Embed,
     Forbidden,
@@ -21,6 +22,7 @@ from discord.ext import commands
 from log import logger
 from user import User, autosave
 from utils.misc.ai import get_ai_response
+from utils.misc.ai_context import mention_content
 from utils.numbers import format_duration
 
 if TYPE_CHECKING:
@@ -207,8 +209,27 @@ class DizznemBot(commands.Bot):
         Args:
             message (Message): The message to check.
         """
+        content = message.content.lower()
+        # A mention used as a command argument isn't an AI request.
+        if content.startswith("$") and self.get_command(content.split(maxsplit=1)[0][1:]):
+            return
+
+        # Reply notifications also populate mentions. Require a literal tag.
+        if (
+            self.user
+            and self.user.id in message.raw_mentions
+            and self.user in message.mentions
+        ):
+            prompt = message.content.replace(f"<@{self.user.id}>", "").replace(
+                f"<@!{self.user.id}>", ""
+            )
+            await self._chat(message, prompt.strip(), mentioned=True)
+            return
+        if self.bot_tag and self.bot_tag in content:
+            await self._chat(message, message.content.replace(self.bot_tag, "").strip())
+            return
+
         triggers: list[tuple[str, str]] = [
-            (self.bot_tag, ""),
             ("wackdiff", "cuckdiff*"),
             ("wack", "cuck*"),
             ("minor", "A MINORRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR"),
@@ -234,54 +255,51 @@ class DizznemBot(commands.Bot):
             ("wallahi", "Say wallahi bro, say wallahi!"),
         ]
 
-        content: str = message.content.lower()
         for trigger, response in triggers:
-            if trigger not in content:
-                continue
-
-            if trigger == self.bot_tag:
-                now: float = time.monotonic()
-                last: float = self.ai_cooldowns.get(message.author.id, 0)
-                if now - last < AI_COOLDOWN:
-                    remaining: float = AI_COOLDOWN - (now - last)
-                    await message.channel.send(
-                        f"Slow down! Try again in **{remaining:.1f}** seconds.",
-                    )
-                    break
-
-                self.ai_cooldowns[message.author.id] = now
-                prompt: str = message.content.replace(self.bot_tag, "").strip()
-
-                if not prompt:
-                    await message.channel.send("Ask me something!")
-                elif len(prompt) > MAX_PROMPT_LENGTH:
-                    await message.channel.send(
-                        f"Your prompt is too long! Keep it under **{MAX_PROMPT_LENGTH}** characters.",  # noqa: E501
-                    )
-                else:
-                    channel_id: int = message.channel.id
-                    if channel_id not in self.cache:
-                        self.cache[channel_id] = deque(
-                            maxlen=20,
-                        )  # 10 messages each from user/bot
-
-                    cache: deque = self.cache[channel_id]
-
-                    async with self.ai_semaphore, message.channel.typing():
-                        ai_response: str = await asyncio.to_thread(
-                            get_ai_response,
-                            prompt,
-                            self.ai_api_key,
-                            list(cache),
-                        )
-
-                    cache.append({"role": "user", "content": prompt})
-                    cache.append({"role": "assistant", "content": ai_response})
-                    await message.channel.send(ai_response)
-            else:
+            if trigger in content:
                 await message.channel.send(response)
+                break
 
-            break
+    async def _chat(
+        self, message: Message, prompt: str, *, mentioned: bool = False
+    ) -> None:
+        """Apply the same cooldown and concurrency limit to all chat requests."""
+        now: float = time.monotonic()
+        last: float = self.ai_cooldowns.get(message.author.id, 0)
+        if now - last < AI_COOLDOWN:
+            remaining: float = AI_COOLDOWN - (now - last)
+            await message.channel.send(
+                f"Slow down! Try again in **{remaining:.1f}** seconds.",
+            )
+            return
+
+        self.ai_cooldowns[message.author.id] = now
+        if len(prompt) > MAX_PROMPT_LENGTH:
+            await message.channel.send(
+                f"Your prompt is too long! Keep it under **{MAX_PROMPT_LENGTH}** characters.",
+            )
+            return
+        if not prompt and not (mentioned and (message.attachments or message.reference)):
+            await message.channel.send("Ask me something!")
+            return
+
+        async with self.ai_semaphore, message.channel.typing():
+            content = await mention_content(message, prompt) if mentioned else prompt
+            if not content:
+                await message.channel.send(
+                    "I couldn't read that. Send text or a JPEG, PNG, GIF or WebP up to 4 MiB."
+                )
+                return
+            cache = self.cache.setdefault(message.channel.id, deque(maxlen=20))
+            answer = await asyncio.to_thread(
+                get_ai_response, content, self.ai_api_key, list(cache)
+            )
+
+        # Keep the channel history text-only, including after an image-only turn.
+        answer = answer[:2000]
+        cache.append({"role": "user", "content": prompt or "[Shared context]"})
+        cache.append({"role": "assistant", "content": answer})
+        await message.channel.send(answer, allowed_mentions=AllowedMentions.none())
 
     async def on_message(self, message: Message) -> None:
         """Handle message events.

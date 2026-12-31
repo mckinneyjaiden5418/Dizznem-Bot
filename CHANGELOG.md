@@ -1,5 +1,11 @@
 # Dizznem Bot Changelog
 
+## [Unreleased]
+
+### Added
+
+- Explicitly @mention the bot to ask about attached images or the text and images in a message you're replying to.
+
 ## [2.4.0] 2026-12-25
 
 ### Added
