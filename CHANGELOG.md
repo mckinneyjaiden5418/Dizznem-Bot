@@ -5,7 +5,7 @@
 ### Added
 
 - Explicitly @mention the bot to ask about attached images or the text and images in a message you're replying to.
-- AI mentions can read one supported HTTPS article from the question or the message being replied to through DeepSeek Web Fetch.
+- AI mentions can read public page text from one supported link in the question or reply, including YouTube, Reddit, Roblox, Steam and selected gaming wikis.
 
 ## [2.4.0] 2026-12-25
 

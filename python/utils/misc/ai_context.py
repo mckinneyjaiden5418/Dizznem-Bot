@@ -7,7 +7,7 @@ import re
 
 import aiohttp
 from discord import Attachment, HTTPException, Message, MessageType
-from utils.misc.ai_links import LINK, fetch_article, public_article
+from utils.misc.ai_links import LINK, article_url, fetch_article
 
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 MAX_IMAGES = 2
@@ -76,11 +76,16 @@ async def mention_content(
         url = match.group().rstrip(".,!")
         if url.endswith(")") and url.count(")") > url.count("("):
             url = url[:-1]
-        if article is None and public_article(url):
-            article = url
-        return "[linked article]" if url == article else "[link not read]"
+        candidate = article_url(url)
+        if article is None:
+            article = candidate
+        return (
+            "[linked article]"
+            if candidate and candidate == article
+            else "[link not read]"
+        )
 
-    prompt = LINK.sub(replace_link, prompt)
+    prompt, link_count = LINK.subn(replace_link, prompt)
     for source, label in ((message, "Request"), (reply, "Quoted reply")):
         if source is None:
             continue
@@ -108,7 +113,7 @@ async def mention_content(
             else "Linked article unavailable. Tell the user it could not be read."
         )
         parts.append({"type": "text", "text": context})
-    if not parts:
+    if not parts and not link_count:
         return prompt
     request = prompt or "Describe the supplied context."
     parts.append({"type": "text", "text": f"User request: {request}"})

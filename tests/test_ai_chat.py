@@ -196,6 +196,20 @@ async def test_unsafe_links_never_leave_chat(chat, url):
     assert "secret" not in str(post.call_args) + str(bot.cache)
 
 
+async def test_direct_unread_link_keeps_media_guidance(chat):
+    bot, msg, post = chat
+    msg.content = "<@42> describe https://youtube.com/redirect?q=private"
+    msg.reference = None
+    await DizznemBot._handle_triggers(bot, msg)
+    post.assert_called_once()
+    assert post.call_args.args == ("https://api.deepseek.com/chat/completions",)
+    system, _, current = post.call_args.kwargs["json"]["messages"]
+    assert "not read" in system["content"]
+    assert "watched" in system["content"]
+    assert "[link not read]" in str(current)
+    assert "private" not in str(post.call_args)
+
+
 @pytest.mark.parametrize("direct", [False, True])
 async def test_one_public_article_per_turn(chat, direct):
     bot, msg, post = chat
@@ -275,3 +289,24 @@ async def test_truncated_reply_cannot_create_link(chat):
     await DizznemBot._handle_triggers(bot, msg)
     post.assert_called_once()
     assert "docs.python.org" not in str(post.call_args)
+
+
+@pytest.mark.parametrize("direct", [True, False])
+async def test_share_metadata_never_leaves_discord(chat, direct):
+    bot, msg, post = chat
+    links = " https://www.roblox.com/games/123?privateServerLinkCode=private https://youtu.be/AbC-123_456?si=private"
+    if direct:
+        msg.content += links
+    msg.reference.resolved = Mock(spec=Message, content=links * 10, attachments=[])
+    response = MagicMock()
+    response.__enter__.return_value = response
+    response.status_code = 200
+    response.iter_content.return_value = [b'{"content":"public page text"}']
+    post.side_effect = [response, post.return_value]
+    await DizznemBot._handle_triggers(bot, msg)
+    fetch, completion = post.call_args_list
+    assert fetch.kwargs["json"] == {
+        "url": "https://www.youtube.com/watch?v=AbC-123_456"
+    }
+    assert "public page text" in str(completion)
+    assert "private" not in str(post.call_args_list) + str(bot.cache)
