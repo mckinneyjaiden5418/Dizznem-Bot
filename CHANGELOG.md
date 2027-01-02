@@ -4,6 +4,7 @@
 
 ### Added
 
+- Optional daily Eastern chat recaps with quiet-day filtering, capped text input and restart recovery.
 - Explicitly @mention the bot to ask about attached images or the text and images in a message you're replying to.
 
 ## [2.4.0] 2026-12-25
