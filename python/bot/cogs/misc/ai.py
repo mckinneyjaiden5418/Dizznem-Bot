@@ -1,11 +1,13 @@
 """AI bot commands."""
 
 import asyncio
+from datetime import datetime
 
 from bot.bot import DizznemBot
 from discord import Color, Embed, HTTPException, Message
-from discord.ext import commands
+from discord.ext import commands, tasks
 from log import logger
+from utils.misc import auto_summary
 from utils.misc.ai import get_ai_summary
 from utils.misc.embeds import extract_message_embed_text
 
@@ -78,6 +80,25 @@ class AI(commands.Cog):
             bot (DizznemBot): Dizznem Bot.
         """
         self.bot: DizznemBot = bot
+
+    async def cog_load(self) -> None:
+        """Start the scheduler only for a configured deployment."""
+        config = auto_summary.read_config(self.bot.ai_api_key)
+        if config:
+            self.daily_recaps.start(config)
+
+    def cog_unload(self) -> None:
+        self.daily_recaps.cancel()
+
+    @tasks.loop(minutes=15)
+    async def daily_recaps(self, config: auto_summary.Config) -> None:
+        await self.bot.wait_until_ready()
+        try:
+            await auto_summary.run_once(
+                self.bot, config, datetime.now(auto_summary.EASTERN).date()
+            )
+        except Exception as exc:
+            logger.error("Daily recap scheduler failed (%s)", type(exc).__name__)
 
     async def _get_replied_message(self, ctx: commands.Context) -> Message | None:
         """Get the message the command invocation replied to, if any.

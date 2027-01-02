@@ -165,6 +165,34 @@ python3 main.py
 - Explicitly @mention the bot to send images or include the message you're replying to. DeepSeek receives up to 2,000 characters from one same-channel reply and up to two JPEG, PNG, GIF or WebP attachments (4 MiB each, current message first). Images use low detail. You can omit the question for a description.
 - Trigger words alone and summaries stay text-only. Links are never fetched. The channel history retains the prompt and answer, without the original images or quoted message.
 
+### Automatic summaries
+
+Leave both channel IDs blank to disable daily recaps. To enable them for Dizznem's server,
+set `AI_API_KEY` and these values in `python/.env`, then restart the bot.
+
+```dotenv
+AUTO_SUMMARY_SOURCE_ID=1230354687463784470
+AUTO_SUMMARY_DESTINATION_ID=1586308134689837186
+AUTO_SUMMARY_MIN_MESSAGES=10
+```
+
+Use two different text channels in the same server. Give the bot View Channel and
+Read Message History in both, plus Send Messages in the destination. Start with
+matching visibility and history overrides. Recaps require source history access for the default
+role and no source history denies. Keep protected channels out of recaps. The bot rejects broader overrides,
+announcement destinations and recaps from age-restricted channels into unrestricted ones.
+
+Every 15 minutes the bot checks for a completed America/New_York calendar day,
+starting with yesterday on first use. Days below the minimum (1–300) cost nothing.
+Only nonblank human message text and display names go to DeepSeek, excluding
+webhooks, embeds and attachments. The newest 300 messages or 30,000 characters
+fit in one request. Recaps flag partial coverage and use at most 400 output tokens.
+
+Keep `data/auto_summary.db` across restarts. It tracks the next day per channel
+pair and temporarily stores the generated post for delivery retries. After downtime
+the bot catches up one day per check. After three failed attempts for a day it
+logs the failure and moves on. Run one scheduler per pair.
+
 ---
 
 ## License
